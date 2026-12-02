@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "487866847821",
+    "project_id": "pushnotify-8e3ed",
+    "storage_bucket": "pushnotify-8e3ed.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:487866847821:android:8833bfe8b93bd4ee834204",
+        "android_client_info": {
+          "package_name": "org.gt.assettracker"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA8_cOdMW_c3BG1E1I5YQpM1RREDCKrVUE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:487866847821:android:7be3be64ad60878e834204",
+        "android_client_info": {
+          "package_name": "org.lamw.appcompatfirebasepushnotificationlistenerdemo1"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA8_cOdMW_c3BG1E1I5YQpM1RREDCKrVUE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

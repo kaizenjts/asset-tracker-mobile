@@ -1,0 +1,53 @@
+import React, { useEffect } from 'react';
+import { Stack, router } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import * as SecureStore from 'expo-secure-store';
+import {
+  registerForPushNotificationsAsync,
+  setupNotificationChannel,
+  setupNotificationListeners,
+} from '../services/notificationService';
+
+export default function RootLayout() {
+  useEffect(() => {
+    // 1. Setup channel & daftarkan token jika ada user tersimpan (aktif pada build APK)
+    setupNotificationChannel();
+    SecureStore.getItemAsync('user_id').then(storedUser => {
+      if (storedUser) {
+        registerForPushNotificationsAsync(storedUser).catch(err => {
+          console.warn('[FCM] Inisialisasi push notifikasi awal gagal:', err);
+        });
+      }
+    });
+
+    // 2. Pasang listener respon notifikasi saat di-tap pengguna
+    const cleanup = setupNotificationListeners((screen, filter) => {
+      if (screen === 'logbook') {
+        router.push({ pathname: '/log-book', params: { filter: filter || 'urgent' } });
+      }
+    });
+
+    return () => {
+      cleanup();
+    };
+  }, []);
+
+  return (
+    <SafeAreaProvider>
+      <StatusBar style="dark" />
+      <Stack screenOptions={{ headerShown: false }}>
+        {/* Halaman Login berdiri sendiri tanpa header/tab bawah */}
+        <Stack.Screen name="index" /> 
+        
+        {/* Grup Menu Utama */}
+        <Stack.Screen name="(main)" />
+
+        {/* Screen Detail, Log Book & Report */}
+        <Stack.Screen name="asset-detail" />
+        <Stack.Screen name="log-book" />
+        <Stack.Screen name="report-kertas-kerja" />
+      </Stack>
+    </SafeAreaProvider>
+  );
+}
