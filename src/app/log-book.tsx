@@ -19,38 +19,59 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { API_BASE_URL } from '@/constants/api';
+import { PaperTheme } from '@/constants/theme';
+import { PicPicker } from '@/components/pic-picker';
+import {
+  completePmSchedule,
+  fetchActiveUsers,
+  fetchPmSchedules,
+  formatIntervalLabel,
+  IntervalUnit,
+  MaintenanceType,
+  PmScheduleItem,
+  savePmSchedule,
+  TicketPriority,
+  togglePmSchedule,
+} from '../services/logBookService';
 
-// Tipe data ringkasan / Header transaksi
 interface LogBookHeader {
   rowId: string;
   assetId: string;
   descs: string;
   noTransaksi: string;
   tglTransaksi: string;
+  jadwalPerawatan?: string;
   hasilPemeriksaan: string;
+  logMasalah?: string;
   pic: string;
   nextMaintenance: string;
   status?: string;
+  maintenanceType?: MaintenanceType;
+  scheduleId?: string;
+  priority?: string;
+  reportedBy?: string;
+  reportedDate?: string;
+  completedDate?: string;
 }
 
-// Tipe data rincian lengkap 1 transaksi
-interface LogBookDetail {
-  rowId: string;
-  assetId: string;
-  descs: string;
-  noTransaksi: string;
-  tglTransaksi: string;
+interface LogBookDetail extends LogBookHeader {
   jadwalPerawatan: string;
-  hasilPemeriksaan: string;
   logMasalah: string;
   perijinanSertifikasi: string;
   catatanTeknis: string;
-  nextMaintenance: string;
-  pic: string;
-  status?: string;
 }
 
-// Normalisasi format tanggal apapun (DD/MM/YYYY atau DD-MM-YYYY) menjadi ISO YYYY-MM-DD untuk SQL Server
+type MaintenanceTab = 'all' | 'preventive' | 'corrective';
+type DueFilter = 'all' | 'urgent' | 'upcoming';
+
+const PRIORITY_OPTIONS: TicketPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
+const INTERVAL_UNITS: Array<{ value: IntervalUnit; label: string }> = [
+  { value: 'DAY', label: 'Hari' },
+  { value: 'WEEK', label: 'Minggu' },
+  { value: 'MONTH', label: 'Bulan' },
+  { value: 'YEAR', label: 'Tahun' },
+];
+
 const normalizeDateToISO = (val: string): string => {
   const clean = val.trim();
   if (!clean) return '';
@@ -62,386 +83,524 @@ const normalizeDateToISO = (val: string): string => {
   return clean;
 };
 
+const formatDateDMY = (date: Date): string => {
+  const d = String(date.getDate()).padStart(2, '0');
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const y = date.getFullYear();
+  return `${d}-${m}-${y}`;
+};
+
+const isItemClosed = (status?: string) => {
+  const s = (status || '').toUpperCase();
+  return s === 'CLOSED' || s === 'SOLVED' || s === 'SELESAI';
+};
+
+const getPriorityStyle = (priority?: string) => {
+  switch ((priority || '').toUpperCase()) {
+    case 'CRITICAL':
+      return { bg: '#FFEBE9', text: '#CF222E', label: 'CRITICAL' };
+    case 'HIGH':
+      return { bg: '#FFF1E5', text: '#BC4C00', label: 'HIGH' };
+    case 'MEDIUM':
+      return { bg: '#FFF8C5', text: '#9A6700', label: 'MEDIUM' };
+    case 'LOW':
+      return { bg: '#E6F6EC', text: '#1A7F37', label: 'LOW' };
+    default:
+      return null;
+  }
+};
+
+const getStatusBadgeStyle = (status?: string) => {
+  const s = (status || 'OPEN').toUpperCase();
+  if (s === 'CLOSED' || s === 'SOLVED' || s === 'SELESAI') {
+    return { bg: '#E6F6EC', text: '#1A7F37', label: 'CLOSED' };
+  }
+  if (s === 'IN_PROGRESS') {
+    return { bg: '#EBF3FB', text: '#0969DA', label: 'IN PROGRESS' };
+  }
+  return { bg: '#FFF8C5', text: '#9A6700', label: 'OPEN' };
+};
+
 export default function LogBookScreen() {
   const insets = useSafeAreaInsets();
-  const { rowId, assetId, descs, filter: initialFilter } = useLocalSearchParams<{
-    rowId: string;
+  const {
+    rowId,
+    assetId,
+    descs,
+    filter: initialFilter,
+    tab: initialTab,
+    action: initialAction,
+  } = useLocalSearchParams<{
+    rowId?: string;
     assetId?: string;
     descs?: string;
     filter?: string;
+    tab?: string;
+    action?: string;
   }>();
-
-  type DueFilter = 'all' | 'urgent' | 'upcoming';
-  const [selectedFilter, setSelectedFilter] = useState<DueFilter>(
-    initialFilter === 'urgent' ? 'urgent' : initialFilter === 'upcoming' ? 'upcoming' : 'all'
-  );
 
   const isGlobalMode = !assetId && !rowId;
 
-  // State daftar header transaksi
+  const [activeTab, setActiveTab] = useState<MaintenanceTab>(
+    initialTab === 'preventive'
+      ? 'preventive'
+      : initialTab === 'corrective'
+        ? 'corrective'
+        : 'all',
+  );
+  const [selectedFilter, setSelectedFilter] = useState<DueFilter>(
+    initialFilter === 'urgent'
+      ? 'urgent'
+      : initialFilter === 'upcoming'
+        ? 'upcoming'
+        : 'all',
+  );
+
+  const [currentUserId, setCurrentUserId] = useState('');
+  const [activeUsers, setActiveUsers] = useState<string[]>([]);
+  const [schedules, setSchedules] = useState<PmScheduleItem[]>([]);
   const [headers, setHeaders] = useState<LogBookHeader[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // State Modal Detail Transaksi
+  // Detail modal
   const [selectedDetail, setSelectedDetail] = useState<LogBookDetail | null>(null);
   const [isDetailModalVisible, setIsDetailModalVisible] = useState(false);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
 
-  // State Modal Form Tambah / Edit Log Book
-  const [isFormModalVisible, setIsFormModalVisible] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  // PM Schedule Create / Edit Modal
+  const [isPmModalVisible, setIsPmModalVisible] = useState(false);
+  const [isSavingPm, setIsSavingPm] = useState(false);
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
+  const [pmTitle, setPmTitle] = useState('');
+  const [pmIntervalValue, setPmIntervalValue] = useState('1');
+  const [pmIntervalUnit, setPmIntervalUnit] = useState<IntervalUnit>('MONTH');
+  const [pmNextDueDate, setPmNextDueDate] = useState(formatDateDMY(new Date()));
+  const [pmPic, setPmPic] = useState('');
+  const [pmNotes, setPmNotes] = useState('');
+  const [showPmDatePicker, setShowPmDatePicker] = useState(false);
+  const [pmPickerDate, setPmPickerDate] = useState(new Date());
+
+  // Complete PM Modal (Execute 1 cycle + backup PIC)
+  const [isCompletePmVisible, setIsCompletePmVisible] = useState(false);
+  const [isCompletingPm, setIsCompletingPm] = useState(false);
+  const [completingSchedule, setCompletingSchedule] = useState<PmScheduleItem | null>(null);
+  const [completeHasil, setCompleteHasil] = useState('');
+  const [completeLogMasalah, setCompleteLogMasalah] = useState('');
+  const [completeSertifikasi, setCompleteSertifikasi] = useState('');
+  const [completeCatatan, setCompleteCatatan] = useState('');
+  const [completePic, setCompletePic] = useState('');
+
+  // Corrective Ticket Create / Edit Modal
+  const [isCmModalVisible, setIsCmModalVisible] = useState(false);
+  const [isSavingCm, setIsSavingCm] = useState(false);
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
-  const [editingNoTransaksi, setEditingNoTransaksi] = useState<string>('');
+  const [editingType, setEditingType] = useState<MaintenanceType>('CORRECTIVE');
+  const [editingStatus, setEditingStatus] = useState<string>('OPEN');
+  const [cmTitle, setCmTitle] = useState('');
+  const [cmPriority, setCmPriority] = useState<TicketPriority>('MEDIUM');
+  const [cmPic, setCmPic] = useState('');
+  const [cmLogMasalah, setCmLogMasalah] = useState('');
+  const [cmHasilPemeriksaan, setCmHasilPemeriksaan] = useState('');
+  const [cmCatatanTeknis, setCmCatatanTeknis] = useState('');
 
-  // Form input states
-  const [formHasilPemeriksaan, setFormHasilPemeriksaan] = useState('');
-  const [formNextMaintenance, setFormNextMaintenance] = useState('');
-  const [formJadwalPerawatan, setFormJadwalPerawatan] = useState('');
-  const [formLogMasalah, setFormLogMasalah] = useState('');
-  const [formPerijinanSertifikasi, setFormPerijinanSertifikasi] = useState('');
-  const [formCatatanTeknis, setFormCatatanTeknis] = useState('');
-  const [formPic, setFormPic] = useState('');
-
-  // State Modal Selesaikan / Solve Log Book (Solved & Closed)
-  const [isSolveModalVisible, setIsSolveModalVisible] = useState(false);
+  // Solve Corrective Ticket Modal (CLOSED)
+  const [isSolveCmVisible, setIsSolveCmVisible] = useState(false);
   const [isSubmittingSolve, setIsSubmittingSolve] = useState(false);
-  const [solveHasilPemeriksaan, setSolveHasilPemeriksaan] = useState('');
-  const [solveCatatanTeknis, setSolveCatatanTeknis] = useState('');
+  const [solveHasil, setSolveHasil] = useState('');
+  const [solveCatatan, setSolveCatatan] = useState('');
   const [solvePic, setSolvePic] = useState('');
-  const [solveNeedNextSchedule, setSolveNeedNextSchedule] = useState(false);
-  const [solveNextMaintenance, setSolveNextMaintenance] = useState('');
-  const [solveCloseRelated, setSolveCloseRelated] = useState(true);
-  const [showSolveDatePicker, setShowSolveDatePicker] = useState(false);
-  const [solvePickerDate, setSolvePickerDate] = useState(new Date());
 
-  // State untuk komponen kalender (mirip TDateEdit Lazarus)
-  const [showDatePicker, setShowDatePicker] = useState(false);
-  const [pickerDate, setPickerDate] = useState(new Date());
+  // Start Work (IN_PROGRESS) Modal for CM
+  const [isStartWorkVisible, setIsStartWorkVisible] = useState(false);
+  const [isStartingWork, setIsStartingWork] = useState(false);
+  const [startWorkPic, setStartWorkPic] = useState('');
+  const [startWorkCatatan, setStartWorkCatatan] = useState('');
 
-  const handleDateChange = (event: DateTimePickerEvent, selectedDate?: Date) => {
-    setShowDatePicker(false);
-    if (event.type === 'set' && selectedDate) {
-      setPickerDate(selectedDate);
-      const d = String(selectedDate.getDate()).padStart(2, '0');
-      const m = String(selectedDate.getMonth() + 1).padStart(2, '0');
-      const y = selectedDate.getFullYear();
-      setFormNextMaintenance(`${d}-${m}-${y}`);
-    }
-  };
-
-  const applyDatePreset = (monthsToAdd: number) => {
-    const target = new Date();
-    target.setMonth(target.getMonth() + monthsToAdd);
-    setPickerDate(target);
-    const d = String(target.getDate()).padStart(2, '0');
-    const m = String(target.getMonth() + 1).padStart(2, '0');
-    const y = target.getFullYear();
-    setFormNextMaintenance(`${d}-${m}-${y}`);
-  };
-
-  const handleSolveDateChange = (event: DateTimePickerEvent, selectedDate?: Date) => {
-    setShowSolveDatePicker(false);
-    if (event.type === 'set' && selectedDate) {
-      setSolvePickerDate(selectedDate);
-      const d = String(selectedDate.getDate()).padStart(2, '0');
-      const m = String(selectedDate.getMonth() + 1).padStart(2, '0');
-      const y = selectedDate.getFullYear();
-      setSolveNextMaintenance(`${d}-${m}-${y}`);
-    }
-  };
-
-  const applySolveDatePreset = (monthsToAdd: number) => {
-    const target = new Date();
-    target.setMonth(target.getMonth() + monthsToAdd);
-    setSolvePickerDate(target);
-    const d = String(target.getDate()).padStart(2, '0');
-    const m = String(target.getMonth() + 1).padStart(2, '0');
-    const y = target.getFullYear();
-    setSolveNextMaintenance(`${d}-${m}-${y}`);
-  };
-
-  // 1. Fetch seluruh daftar header transaksi logbook
-  const fetchLogBookHeaders = async (showLoadingIndicator = true) => {
-    if (showLoadingIndicator) setIsLoading(true);
-
-    try {
-      const token = await SecureStore.getItemAsync('user_token');
-      if (!token) {
-        Alert.alert('Sesi Habis', 'Silakan login ulang.');
-        return;
-      }
-
-      const endpoint = isGlobalMode
-        ? `${API_BASE_URL}/readlogbookrecent`
-        : `${API_BASE_URL}/readlogbook`;
-
-      const formData = new FormData();
-      if (!isGlobalMode) {
-        formData.append('assetId', assetId || '');
-      }
-
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
-      });
-
-      if (!response.ok) {
-        if (response.status === 401) {
-          Alert.alert('Sesi Habis', 'Sesi login telah berakhir. Silakan login kembali.');
-          await SecureStore.deleteItemAsync('user_token');
-          router.replace('/');
+  const fetchAllData = useCallback(
+    async (showLoadingIndicator = true) => {
+      if (showLoadingIndicator) setIsLoading(true);
+      try {
+        const token = await SecureStore.getItemAsync('user_token');
+        if (!token) {
+          Alert.alert('Sesi Habis', 'Silakan login ulang.');
           return;
         }
-        throw new Error(`Server returned status ${response.status}`);
-      }
+        const storedUser = await SecureStore.getItemAsync('user_id');
+        if (storedUser) setCurrentUserId(storedUser);
 
-      const rawText = await response.text();
-      let data: any = null;
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        throw new Error('Respon server bukan format JSON');
-      }
+        const endpoint = isGlobalMode
+          ? `${API_BASE_URL}/readlogbookrecent`
+          : `${API_BASE_URL}/readlogbook`;
 
-      if (Array.isArray(data)) {
-        // Filter agar rowId bernilai '0' tanpa nomor transaksi tidak dianggap sebagai transaksi valid
-        const validHeaders = data.filter(
-          (item: LogBookHeader) =>
-            (Boolean(item.rowId) && item.rowId !== '0') ||
-            Boolean(item.noTransaksi && item.noTransaksi.trim() !== '')
+        const formData = new FormData();
+        if (!isGlobalMode) {
+          formData.append('assetId', assetId || '');
+        }
+
+        const [logbookRes, scheduleRows, usersList] = await Promise.all([
+          fetch(endpoint, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+            body: formData,
+          }),
+          fetchPmSchedules(isGlobalMode ? undefined : assetId, !isGlobalMode),
+          fetchActiveUsers(),
+        ]);
+
+        setSchedules(scheduleRows);
+        setActiveUsers(usersList);
+
+        if (!logbookRes.ok) {
+          if (logbookRes.status === 401) {
+            Alert.alert('Sesi Habis', 'Sesi login telah berakhir. Silakan login kembali.');
+            await SecureStore.deleteItemAsync('user_token');
+            router.replace('/');
+            return;
+          }
+          throw new Error(`Server returned status ${logbookRes.status}`);
+        }
+
+        const rawText = await logbookRes.text();
+        const data = JSON.parse(rawText);
+        if (Array.isArray(data)) {
+          const validHeaders: LogBookHeader[] = data
+            .filter(
+              (item: any) =>
+                (Boolean(item.rowId) && String(item.rowId) !== '0') ||
+                Boolean(item.noTransaksi && String(item.noTransaksi).trim() !== ''),
+            )
+            .map((item: any) => ({
+              rowId: String(item.rowId || ''),
+              assetId: String(item.assetId || ''),
+              descs: String(item.descs || ''),
+              noTransaksi: String(item.noTransaksi || ''),
+              tglTransaksi: String(item.tglTransaksi || item.reportedDate || ''),
+              jadwalPerawatan: String(item.jadwalPerawatan || ''),
+              hasilPemeriksaan: String(item.hasilPemeriksaan || ''),
+              logMasalah: String(item.logMasalah || ''),
+              pic: String(item.pic || ''),
+              nextMaintenance: String(item.nextMaintenance || ''),
+              status: String(item.status || 'OPEN'),
+              maintenanceType:
+                String(item.maintenanceType || '').toUpperCase() === 'CORRECTIVE'
+                  ? 'CORRECTIVE'
+                  : 'PREVENTIVE',
+              scheduleId: String(item.scheduleId || ''),
+              priority: String(item.priority || ''),
+              reportedBy: String(item.reportedBy || ''),
+              reportedDate: String(item.reportedDate || ''),
+              completedDate: String(item.completedDate || ''),
+            }));
+          setHeaders(validHeaders);
+        } else {
+          setHeaders([]);
+        }
+      } catch (error) {
+        Alert.alert(
+          'Pemberitahuan',
+          'Gagal memuat data maintenance dari server. Silakan periksa jaringan Anda.',
         );
-        setHeaders(validHeaders);
-      } else {
-        setHeaders([]);
+        console.error(error);
+      } finally {
+        setIsLoading(false);
+        setIsRefreshing(false);
       }
-    } catch (error) {
-      Alert.alert('Pemberitahuan', 'Gagal memuat riwayat log book dari server. Silakan periksa jaringan Anda.');
-      console.error(error);
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  };
+    },
+    [assetId, isGlobalMode],
+  );
 
   useEffect(() => {
-    fetchLogBookHeaders();
-  }, [assetId, rowId]);
+    fetchAllData();
+  }, [fetchAllData]);
+
+  useEffect(() => {
+    if (!isGlobalMode && initialAction === 'new_cm') {
+      openNewCmModal();
+    } else if (!isGlobalMode && initialAction === 'new_pm') {
+      openNewPmModal();
+    }
+  }, [initialAction, isGlobalMode]);
 
   const onRefresh = useCallback(() => {
     setIsRefreshing(true);
-    fetchLogBookHeaders(false);
-  }, [assetId, rowId]);
+    fetchAllData(false);
+  }, [fetchAllData]);
 
-  // Helper untuk menentukan status jatuh tempo pemeliharaan
-  const getDueStatus = useCallback((dateStr: string) => {
-    if (!dateStr || !dateStr.includes('-')) return { status: 'NORMAL', diffDays: 999 };
-    const parts = dateStr.trim().split('-');
-    if (parts.length !== 3) return { status: 'NORMAL', diffDays: 999 };
-    const d = parseInt(parts[0], 10);
-    const m = parseInt(parts[1], 10) - 1;
-    const y = parseInt(parts[2], 10);
-    if (isNaN(d) || isNaN(m) || isNaN(y)) return { status: 'NORMAL', diffDays: 999 };
-    const targetDate = new Date(y, m, d);
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  // Counts
+  const activeSchedules = useMemo(
+    () => schedules.filter((s) => s.isActive === 'Y'),
+    [schedules],
+  );
+  const urgentScheduleCount = useMemo(
+    () =>
+      activeSchedules.filter(
+        (s) => s.statusDue === 'OVERDUE' || s.statusDue === 'TODAY',
+      ).length,
+    [activeSchedules],
+  );
+  const upcomingScheduleCount = useMemo(
+    () => activeSchedules.filter((s) => s.statusDue === 'UPCOMING_7D').length,
+    [activeSchedules],
+  );
+  const openCmCount = useMemo(
+    () =>
+      headers.filter(
+        (h) => h.maintenanceType === 'CORRECTIVE' && !isItemClosed(h.status),
+      ).length,
+    [headers],
+  );
 
-    const diffTime = targetDate.getTime() - today.getTime();
-    const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
-
-    if (diffDays < 0) return { status: 'OVERDUE', diffDays };
-    if (diffDays === 0) return { status: 'TODAY', diffDays };
-    if (diffDays <= 7) return { status: 'UPCOMING_7D', diffDays };
-    return { status: 'NORMAL', diffDays };
-  }, []);
-
-  // Helper cek status closed
-  const isItemClosed = useCallback((status?: string) => {
-    const s = (status || '').toUpperCase();
-    return s === 'CLOSED' || s === 'SOLVED' || s === 'SELESAI';
-  }, []);
-
-  const urgentCount = useMemo(() => {
-    return headers.filter(h => {
-      if (isItemClosed(h.status)) return false;
-      const { status } = getDueStatus(h.nextMaintenance);
-      return status === 'OVERDUE' || status === 'TODAY';
-    }).length;
-  }, [headers, getDueStatus, isItemClosed]);
-
-  const upcomingCount = useMemo(() => {
-    return headers.filter(h => {
-      if (isItemClosed(h.status)) return false;
-      const { status } = getDueStatus(h.nextMaintenance);
-      return status === 'UPCOMING_7D';
-    }).length;
-  }, [headers, getDueStatus, isItemClosed]);
-
-  const displayedHeaders = useMemo(() => {
-    return headers.filter(h => {
+  const displayedSchedules = useMemo(() => {
+    if (activeTab === 'corrective') return [];
+    return schedules.filter((s) => {
       if (selectedFilter === 'all') return true;
-      if (isItemClosed(h.status)) return false;
-      const { status } = getDueStatus(h.nextMaintenance);
-      if (selectedFilter === 'urgent') return status === 'OVERDUE' || status === 'TODAY';
-      if (selectedFilter === 'upcoming') return status === 'UPCOMING_7D';
+      if (s.isActive !== 'Y') return false;
+      if (selectedFilter === 'urgent') {
+        return s.statusDue === 'OVERDUE' || s.statusDue === 'TODAY';
+      }
+      if (selectedFilter === 'upcoming') {
+        return s.statusDue === 'UPCOMING_7D';
+      }
       return true;
     });
-  }, [headers, selectedFilter, getDueStatus, isItemClosed]);
+  }, [schedules, activeTab, selectedFilter]);
 
-  // Transaksi terbuka lainnya yang terkait untuk aset yang sama
-  const relatedOpenHeaders = useMemo(() => {
-    if (!selectedDetail) return [];
-    return headers.filter(
-      h =>
-        h.rowId !== selectedDetail.rowId &&
-        h.assetId === selectedDetail.assetId &&
-        !isItemClosed(h.status)
-    );
-  }, [selectedDetail, headers, isItemClosed]);
-
-  // 2. Fetch detail lengkap saat user memilih kartu transaksi
-  const handleSelectHeader = async (headerItem: LogBookHeader) => {
-    setIsDetailModalVisible(true);
-    setIsDetailLoading(true);
-
-    try {
-      const token = await SecureStore.getItemAsync('user_token');
-      if (!token) {
-        Alert.alert('Sesi Habis', 'Silakan login ulang.');
-        setIsDetailLoading(false);
-        return;
+  const displayedHeaders = useMemo(() => {
+    return headers.filter((h) => {
+      if (activeTab === 'preventive' && h.maintenanceType !== 'PREVENTIVE') return false;
+      if (activeTab === 'corrective' && h.maintenanceType !== 'CORRECTIVE') return false;
+      if (selectedFilter === 'all') return true;
+      if (selectedFilter === 'urgent') {
+        return h.maintenanceType === 'CORRECTIVE' && !isItemClosed(h.status);
       }
-
-      const formData = new FormData();
-      formData.append('rowId', headerItem.rowId || '');
-
-      const response = await fetch(`${API_BASE_URL}/readlogbookdetail`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
-      });
-
-      const rawText = await response.text();
-      let data: any = null;
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        data = null;
+      if (selectedFilter === 'upcoming') {
+        return false; // Upcoming 7d applies to PM schedules
       }
+      return true;
+    });
+  }, [headers, activeTab, selectedFilter]);
 
-      if (Array.isArray(data) && data.length > 0) {
-        setSelectedDetail({
-          ...data[0],
-          status: data[0].status || headerItem.status || 'OPEN',
-        });
-      } else {
-        // Fallback jika endpoint detail belum dideploy, tampilkan data yang sudah ada di header
-        setSelectedDetail({
-          rowId: headerItem.rowId,
-          assetId: headerItem.assetId,
-          descs: headerItem.descs,
-          noTransaksi: headerItem.noTransaksi,
-          tglTransaksi: headerItem.tglTransaksi,
-          jadwalPerawatan: '-',
-          hasilPemeriksaan: headerItem.hasilPemeriksaan,
-          logMasalah: '-',
-          perijinanSertifikasi: '-',
-          catatanTeknis: '-',
-          nextMaintenance: headerItem.nextMaintenance,
-          pic: headerItem.pic,
-          status: headerItem.status || 'OPEN',
-        });
-      }
-    } catch (error) {
-      console.error('Gagal mengambil detail:', error);
-      // Tetap tampilkan data dasar dari header agar tidak stuck
-      setSelectedDetail({
-        rowId: headerItem.rowId,
-        assetId: headerItem.assetId,
-        descs: headerItem.descs,
-        noTransaksi: headerItem.noTransaksi,
-        tglTransaksi: headerItem.tglTransaksi,
-        jadwalPerawatan: '-',
-        hasilPemeriksaan: headerItem.hasilPemeriksaan,
-        logMasalah: '-',
-        perijinanSertifikasi: '-',
-        catatanTeknis: '-',
-        nextMaintenance: headerItem.nextMaintenance,
-        pic: headerItem.pic,
-        status: headerItem.status || 'OPEN',
-      });
-    } finally {
-      setIsDetailLoading(false);
+  // --- PM SCHEDULE HANDLERS ---
+  const openNewPmModal = () => {
+    setEditingScheduleId(null);
+    setPmTitle('');
+    setPmIntervalValue('1');
+    setPmIntervalUnit('MONTH');
+    const nextMonth = new Date();
+    nextMonth.setMonth(nextMonth.getMonth() + 1);
+    setPmPickerDate(nextMonth);
+    setPmNextDueDate(formatDateDMY(nextMonth));
+    setPmPic('');
+    setPmNotes('');
+    setIsPmModalVisible(true);
+  };
+
+  const openEditPmModal = (sched: PmScheduleItem) => {
+    setEditingScheduleId(sched.scheduleId);
+    setPmTitle(sched.title);
+    setPmIntervalValue(String(sched.intervalValue));
+    setPmIntervalUnit(sched.intervalUnit);
+    setPmNextDueDate(sched.nextDueDate || formatDateDMY(new Date()));
+    setPmPic(sched.schedulePic || sched.pic || '');
+    setPmNotes(sched.notes || '');
+    setIsPmModalVisible(true);
+  };
+
+  const handlePmDateChange = (event: DateTimePickerEvent, selectedDate?: Date) => {
+    setShowPmDatePicker(false);
+    if (event.type === 'set' && selectedDate) {
+      setPmPickerDate(selectedDate);
+      setPmNextDueDate(formatDateDMY(selectedDate));
     }
   };
 
-  // Helper buka modal catat baru
-  const openNewFormModal = () => {
-    setEditingRowId(null);
-    setEditingNoTransaksi('');
-    setFormHasilPemeriksaan('');
-    setFormNextMaintenance('');
-    setFormJadwalPerawatan('');
-    setFormLogMasalah('');
-    setFormPerijinanSertifikasi('');
-    setFormCatatanTeknis('');
-    setFormPic('');
-    setIsFormModalVisible(true);
-  };
-
-  // Helper buka modal edit transaksi yang ada
-  const openEditModal = (detail: LogBookDetail) => {
-    setEditingRowId(detail.rowId);
-    setEditingNoTransaksi(detail.noTransaksi || '');
-    setFormHasilPemeriksaan(detail.hasilPemeriksaan || '');
-    setFormNextMaintenance(detail.nextMaintenance || '');
-    setFormJadwalPerawatan(detail.jadwalPerawatan && detail.jadwalPerawatan !== '-' ? detail.jadwalPerawatan : '');
-    setFormLogMasalah(detail.logMasalah && detail.logMasalah !== '-' ? detail.logMasalah : '');
-    setFormPerijinanSertifikasi(detail.perijinanSertifikasi && detail.perijinanSertifikasi !== '-' ? detail.perijinanSertifikasi : '');
-    setFormCatatanTeknis(detail.catatanTeknis && detail.catatanTeknis !== '-' ? detail.catatanTeknis : '');
-    setFormPic(detail.pic && detail.pic !== 'Umum' ? detail.pic : '');
-
-    setIsDetailModalVisible(false);
-    setIsFormModalVisible(true);
-  };
-
-  // 3. Simpan transaksi logbook (Baru / Edit) ke server
-  const handleSaveLogBook = async () => {
-    if (!formHasilPemeriksaan.trim()) {
-      Alert.alert('Perhatian', 'Hasil Pemeriksaan wajib diisi!');
+  const handleSavePmSchedule = async () => {
+    const targetAssetId = assetId || schedules.find((s) => s.scheduleId === editingScheduleId)?.assetId || '';
+    if (!targetAssetId) {
+      Alert.alert('Perhatian', 'Asset ID tidak ditemukan.');
+      return;
+    }
+    if (!pmTitle.trim()) {
+      Alert.alert('Perhatian', 'Nama jadwal rutin wajib diisi.');
+      return;
+    }
+    const intervalNum = Number.parseInt(pmIntervalValue, 10);
+    if (Number.isNaN(intervalNum) || intervalNum < 1) {
+      Alert.alert('Perhatian', 'Nilai interval harus berupa angka minimal 1.');
+      return;
+    }
+    if (!pmNextDueDate.trim()) {
+      Alert.alert('Perhatian', 'Tanggal jatuh tempo berikutnya wajib diisi.');
       return;
     }
 
-    setIsSaving(true);
+    setIsSavingPm(true);
+    const res = await savePmSchedule({
+      scheduleId: editingScheduleId || undefined,
+      assetId: targetAssetId,
+      title: pmTitle.trim(),
+      intervalValue: intervalNum,
+      intervalUnit: pmIntervalUnit,
+      nextDueDate: normalizeDateToISO(pmNextDueDate),
+      pic: pmPic,
+      notes: pmNotes.trim(),
+      isActive: 'Y',
+    });
+    setIsSavingPm(false);
 
+    if (res.ok) {
+      Alert.alert('Sukses', res.message);
+      setIsPmModalVisible(false);
+      fetchAllData(false);
+    } else {
+      Alert.alert('Gagal', res.message);
+    }
+  };
+
+  const handleTogglePmSchedule = (sched: PmScheduleItem) => {
+    const nextActive: 'Y' | 'N' = sched.isActive === 'Y' ? 'N' : 'Y';
+    Alert.alert(
+      nextActive === 'N' ? 'Nonaktifkan Jadwal PM?' : 'Aktifkan Kembali Jadwal PM?',
+      `${sched.title} (${sched.assetId}) akan ${
+        nextActive === 'N' ? 'dinonaktifkan dari pengingat rutin' : 'diaktifkan kembali'
+      }.`,
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: nextActive === 'N' ? 'Nonaktifkan' : 'Aktifkan',
+          style: nextActive === 'N' ? 'destructive' : 'default',
+          onPress: async () => {
+            const res = await togglePmSchedule(sched.scheduleId, nextActive);
+            if (res.ok) {
+              fetchAllData(false);
+            } else {
+              Alert.alert('Gagal', res.message);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const openCompletePmModal = (sched: PmScheduleItem) => {
+    setCompletingSchedule(sched);
+    setCompleteHasil('');
+    setCompleteLogMasalah('');
+    setCompleteSertifikasi('');
+    setCompleteCatatan('');
+    setCompletePic(sched.pic || currentUserId || '');
+    setIsCompletePmVisible(true);
+  };
+
+  const handleCompletePm = async () => {
+    if (!completingSchedule) return;
+    if (!completeHasil.trim()) {
+      Alert.alert('Perhatian', 'Hasil pemeriksaan wajib diisi.');
+      return;
+    }
+
+    setIsCompletingPm(true);
+    const res = await completePmSchedule({
+      scheduleId: completingSchedule.scheduleId,
+      hasilPemeriksaan: completeHasil.trim(),
+      logMasalah: completeLogMasalah.trim(),
+      perijinanSertifikasi: completeSertifikasi.trim(),
+      catatanTeknis: completeCatatan.trim(),
+      pic: completePic,
+    });
+    setIsCompletingPm(false);
+
+    if (res.ok) {
+      Alert.alert(
+        'PM Selesai',
+        `${completingSchedule.title} berhasil dicatat.\n\nJadwal berikutnya otomatis dimajukan ke: ${res.nextDueDate || '-'}`,
+      );
+      setIsCompletePmVisible(false);
+      setCompletingSchedule(null);
+      fetchAllData(false);
+    } else {
+      Alert.alert('Gagal', res.message);
+    }
+  };
+
+  // --- CORRECTIVE TICKET & LOGBOOK HANDLERS ---
+  const openNewCmModal = () => {
+    setEditingRowId(null);
+    setEditingType('CORRECTIVE');
+    setEditingStatus('OPEN');
+    setCmTitle('');
+    setCmPriority('MEDIUM');
+    setCmPic('');
+    setCmLogMasalah('');
+    setCmHasilPemeriksaan('');
+    setCmCatatanTeknis('');
+    setIsCmModalVisible(true);
+  };
+
+  const openEditLogModal = (detail: LogBookDetail) => {
+    setEditingRowId(detail.rowId);
+    setEditingType(detail.maintenanceType || 'PREVENTIVE');
+    setEditingStatus(detail.status || 'OPEN');
+    setCmTitle(detail.jadwalPerawatan && detail.jadwalPerawatan !== '-' ? detail.jadwalPerawatan : '');
+    setCmPriority(
+      (['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].includes((detail.priority || '').toUpperCase())
+        ? (detail.priority || '').toUpperCase()
+        : 'MEDIUM') as TicketPriority,
+    );
+    setCmPic(detail.pic && detail.pic !== 'Umum' ? detail.pic : '');
+    setCmLogMasalah(detail.logMasalah && detail.logMasalah !== '-' ? detail.logMasalah : '');
+    setCmHasilPemeriksaan(detail.hasilPemeriksaan || '');
+    setCmCatatanTeknis(detail.catatanTeknis && detail.catatanTeknis !== '-' ? detail.catatanTeknis : '');
+    setIsDetailModalVisible(false);
+    setIsCmModalVisible(true);
+  };
+
+  const handleSaveCmOrLog = async () => {
+    if (editingType === 'CORRECTIVE' && !cmLogMasalah.trim()) {
+      Alert.alert('Perhatian', 'Deskripsi kerusakan / masalah wajib diisi.');
+      return;
+    }
+    if (editingType === 'PREVENTIVE' && !cmHasilPemeriksaan.trim()) {
+      Alert.alert('Perhatian', 'Hasil pemeriksaan wajib diisi.');
+      return;
+    }
+
+    setIsSavingCm(true);
     try {
       const token = await SecureStore.getItemAsync('user_token');
       if (!token) {
         Alert.alert('Sesi Habis', 'Silakan login ulang.');
-        setIsSaving(false);
+        setIsSavingCm(false);
         return;
       }
 
-      const currentAssetId = assetId || (headers.length > 0 ? headers[0].assetId : (selectedDetail?.assetId ?? ''));
-      const currentDescs = descs || (headers.length > 0 ? headers[0].descs : (selectedDetail?.descs ?? ''));
-      const currentRowId = editingRowId || '0';
-
-      const normalizedNextMaintenance = normalizeDateToISO(formNextMaintenance);
+      const currentAssetId =
+        assetId || selectedDetail?.assetId || (headers.length > 0 ? headers[0].assetId : '');
 
       const formData = new FormData();
+      formData.append('rowId', editingRowId || '0');
       formData.append('assetId', currentAssetId);
-      formData.append('descs', currentDescs);
-      formData.append('jadwalPerawatan', formJadwalPerawatan);
-      formData.append('hasilPemeriksaan', formHasilPemeriksaan);
-      formData.append('logMasalah', formLogMasalah);
-      formData.append('perijinanSertifikasi', formPerijinanSertifikasi);
-      formData.append('catatanTeknis', formCatatanTeknis);
-      formData.append('nextMaintenance', normalizedNextMaintenance);
-      formData.append('pic', formPic);
-      formData.append('rowId', currentRowId);
-      if (editingNoTransaksi) {
-        formData.append('noTransaksi', editingNoTransaksi);
+      formData.append('maintenanceType', editingType);
+      formData.append(
+        'jadwalPerawatan',
+        cmTitle.trim() || (editingType === 'CORRECTIVE' ? 'Laporan Kerusakan' : 'Perawatan'),
+      );
+      formData.append(
+        'hasilPemeriksaan',
+        cmHasilPemeriksaan.trim() || (editingType === 'CORRECTIVE' ? 'Menunggu pemeriksaan teknisi' : ''),
+      );
+      formData.append('logMasalah', cmLogMasalah.trim());
+      formData.append('perijinanSertifikasi', selectedDetail?.perijinanSertifikasi || '');
+      formData.append('catatanTeknis', cmCatatanTeknis.trim());
+      formData.append('nextMaintenance', '');
+      formData.append('pic', cmPic);
+      formData.append('status', editingStatus || 'OPEN');
+      if (editingType === 'CORRECTIVE') {
+        formData.append('priority', cmPriority);
+      }
+      if (!editingRowId && currentUserId) {
+        formData.append('reportedBy', currentUserId);
       }
 
       const response = await fetch(`${API_BASE_URL}/savelogbook`, {
@@ -450,106 +609,159 @@ export default function LogBookScreen() {
         body: formData,
       });
 
-      const rawText = await response.text();
-      let result: any = null;
-      try {
-        result = JSON.parse(rawText);
-      } catch {
-        result = null;
-      }
-
-      if (!response.ok) {
-        if (response.status === 401) {
-          Alert.alert('Sesi Habis', 'Sesi login telah berakhir. Silakan login kembali.');
-          await SecureStore.deleteItemAsync('user_token');
-          router.replace('/');
-          return;
-        }
-        const serverError = (Array.isArray(result) ? result[0]?.message : result?.message) || `Server returned status ${response.status}`;
-        throw new Error(serverError);
-      }
-
-      if (Array.isArray(result) && result.length > 0 && result[0].status === 'success') {
+      const result = await response.json().catch(() => null);
+      const first = Array.isArray(result) ? result[0] : result;
+      if (response.ok && first?.status === 'success') {
         Alert.alert(
           'Sukses',
           editingRowId
-            ? 'Perubahan data logbook berhasil disimpan ke server'
-            : (result[0].message || 'Data logbook baru berhasil disimpan ke server')
+            ? 'Data maintenance berhasil diperbarui'
+            : 'Tiket Corrective Maintenance berhasil dibuat',
         );
-        setIsFormModalVisible(false);
-        setEditingRowId(null);
-        setEditingNoTransaksi('');
-
-        // Reset form fields
-        setFormHasilPemeriksaan('');
-        setFormNextMaintenance('');
-        setFormJadwalPerawatan('');
-        setFormLogMasalah('');
-        setFormPerijinanSertifikasi('');
-        setFormCatatanTeknis('');
-        setFormPic('');
-
-        // Refresh daftar header
-        fetchLogBookHeaders(false);
+        setIsCmModalVisible(false);
+        fetchAllData(false);
       } else {
-        const msg = (Array.isArray(result) ? result[0]?.message : result?.message) || 'Gagal menyimpan data logbook ke server.';
-        Alert.alert('Gagal', msg);
+        Alert.alert('Gagal', first?.message || 'Gagal menyimpan data.');
       }
     } catch (error: any) {
-      Alert.alert('Pemberitahuan', error?.message || 'Terjadi kesalahan saat menghubungi server.');
-      console.error(error);
+      Alert.alert('Error', error?.message || 'Gagal menghubungi server.');
     } finally {
-      setIsSaving(false);
+      setIsSavingCm(false);
     }
   };
 
-  // Helper buka modal selesaikan pemeliharaan
-  const openSolveModal = (detail: LogBookDetail) => {
-    const baseText = detail.hasilPemeriksaan && !detail.hasilPemeriksaan.toLowerCase().includes('selesai')
-      ? `Perbaikan selesai. ${detail.hasilPemeriksaan}`
-      : (detail.hasilPemeriksaan || 'Pemeliharaan selesai, aset berfungsi normal.');
-    setSolveHasilPemeriksaan(baseText);
-    setSolveCatatanTeknis(detail.catatanTeknis && detail.catatanTeknis !== '-' ? detail.catatanTeknis : '');
-    setSolvePic(detail.pic && detail.pic !== 'Umum' ? detail.pic : '');
-    setSolveNeedNextSchedule(false);
-    setSolveNextMaintenance('');
-    setSolveCloseRelated(true);
-    setIsSolveModalVisible(true);
-  };
-
-  // 4. Eksekusi simpan status selesai / closed
-  const handleSolveLogBook = async () => {
-    if (!solveHasilPemeriksaan.trim()) {
-      Alert.alert('Perhatian', 'Hasil pemeriksaan / tindakan perbaikan wajib diisi!');
-      return;
-    }
-
-    if (!selectedDetail) return;
-
-    setIsSubmittingSolve(true);
-
+  const handleSelectHeader = async (headerItem: LogBookHeader) => {
+    setIsDetailModalVisible(true);
+    setIsDetailLoading(true);
     try {
       const token = await SecureStore.getItemAsync('user_token');
       if (!token) {
-        Alert.alert('Sesi Habis', 'Silakan login ulang.');
-        setIsSubmittingSolve(false);
+        setIsDetailLoading(false);
         return;
       }
-
-      const normalizedNext = solveNeedNextSchedule ? normalizeDateToISO(solveNextMaintenance) : '';
-
       const formData = new FormData();
+      formData.append('rowId', headerItem.rowId || '');
+      const response = await fetch(`${API_BASE_URL}/readlogbookdetail`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const data = await response.json().catch(() => null);
+      if (Array.isArray(data) && data.length > 0) {
+        const d = data[0];
+        setSelectedDetail({
+          ...headerItem,
+          ...d,
+          maintenanceType:
+            String(d.maintenanceType || headerItem.maintenanceType || '').toUpperCase() === 'CORRECTIVE'
+              ? 'CORRECTIVE'
+              : 'PREVENTIVE',
+          status: d.status || headerItem.status || 'OPEN',
+        });
+      } else {
+        setSelectedDetail({
+          ...headerItem,
+          jadwalPerawatan: headerItem.jadwalPerawatan || '-',
+          logMasalah: headerItem.logMasalah || '-',
+          perijinanSertifikasi: '-',
+          catatanTeknis: '-',
+        });
+      }
+    } catch {
+      setSelectedDetail({
+        ...headerItem,
+        jadwalPerawatan: headerItem.jadwalPerawatan || '-',
+        logMasalah: headerItem.logMasalah || '-',
+        perijinanSertifikasi: '-',
+        catatanTeknis: '-',
+      });
+    } finally {
+      setIsDetailLoading(false);
+    }
+  };
+
+  const openStartWorkModal = (detail: LogBookDetail) => {
+    setStartWorkPic(detail.pic && detail.pic !== 'Umum' ? detail.pic : currentUserId);
+    setStartWorkCatatan(detail.catatanTeknis && detail.catatanTeknis !== '-' ? detail.catatanTeknis : '');
+    setIsStartWorkVisible(true);
+  };
+
+  const handleStartWork = async () => {
+    if (!selectedDetail) return;
+    setIsStartingWork(true);
+    try {
+      const token = await SecureStore.getItemAsync('user_token');
+      if (!token) return;
+      const formData = new FormData();
+      formData.append('rowId', selectedDetail.rowId);
       formData.append('assetId', selectedDetail.assetId);
-      formData.append('descs', selectedDetail.descs || '');
+      formData.append('maintenanceType', 'CORRECTIVE');
       formData.append('jadwalPerawatan', selectedDetail.jadwalPerawatan || '');
-      formData.append('hasilPemeriksaan', solveHasilPemeriksaan.trim());
+      formData.append('hasilPemeriksaan', selectedDetail.hasilPemeriksaan || 'Sedang dikerjakan teknisi');
       formData.append('logMasalah', selectedDetail.logMasalah || '');
       formData.append('perijinanSertifikasi', selectedDetail.perijinanSertifikasi || '');
-      formData.append('catatanTeknis', solveCatatanTeknis.trim());
-      formData.append('nextMaintenance', normalizedNext);
-      formData.append('pic', solvePic.trim() || selectedDetail.pic || 'Umum');
+      formData.append('catatanTeknis', startWorkCatatan.trim());
+      formData.append('nextMaintenance', '');
+      formData.append('pic', startWorkPic || selectedDetail.pic || '');
+      formData.append('priority', selectedDetail.priority || 'MEDIUM');
+      formData.append('status', 'IN_PROGRESS');
+
+      const response = await fetch(`${API_BASE_URL}/savelogbook`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      if (!response.ok) throw new Error(`Status ${response.status}`);
+
+      Alert.alert(
+        'Status Diperbarui',
+        `Tiket "${selectedDetail.jadwalPerawatan || 'Corrective'}" sekarang berstatus IN PROGRESS.`,
+      );
+      setIsStartWorkVisible(false);
+      setIsDetailModalVisible(false);
+      fetchAllData(false);
+    } catch (err: any) {
+      Alert.alert('Gagal', err?.message || 'Gagal memperbarui status.');
+    } finally {
+      setIsStartingWork(false);
+    }
+  };
+
+  const openSolveCmModal = (detail: LogBookDetail) => {
+    setSolveHasil(
+      detail.hasilPemeriksaan && detail.hasilPemeriksaan !== 'Menunggu pemeriksaan teknisi'
+        ? detail.hasilPemeriksaan
+        : '',
+    );
+    setSolveCatatan(detail.catatanTeknis && detail.catatanTeknis !== '-' ? detail.catatanTeknis : '');
+    setSolvePic(detail.pic && detail.pic !== 'Umum' ? detail.pic : currentUserId);
+    setIsSolveCmVisible(true);
+  };
+
+  const handleSolveCm = async () => {
+    if (!selectedDetail) return;
+    if (!solveHasil.trim()) {
+      Alert.alert('Perhatian', 'Hasil perbaikan wajib diisi.');
+      return;
+    }
+
+    setIsSubmittingSolve(true);
+    try {
+      const token = await SecureStore.getItemAsync('user_token');
+      if (!token) return;
+
+      const formData = new FormData();
       formData.append('rowId', selectedDetail.rowId);
-      formData.append('noTransaksi', selectedDetail.noTransaksi);
+      formData.append('assetId', selectedDetail.assetId);
+      formData.append('maintenanceType', selectedDetail.maintenanceType || 'CORRECTIVE');
+      formData.append('jadwalPerawatan', selectedDetail.jadwalPerawatan || '');
+      formData.append('hasilPemeriksaan', solveHasil.trim());
+      formData.append('logMasalah', selectedDetail.logMasalah || '');
+      formData.append('perijinanSertifikasi', selectedDetail.perijinanSertifikasi || '');
+      formData.append('catatanTeknis', solveCatatan.trim());
+      formData.append('nextMaintenance', '');
+      formData.append('pic', solvePic || selectedDetail.pic || '');
+      if (selectedDetail.priority) formData.append('priority', selectedDetail.priority);
       formData.append('status', 'CLOSED');
 
       const response = await fetch(`${API_BASE_URL}/savelogbook`, {
@@ -557,73 +769,27 @@ export default function LogBookScreen() {
         headers: { Authorization: `Bearer ${token}` },
         body: formData,
       });
+      if (!response.ok) throw new Error(`Status ${response.status}`);
 
-      const rawText = await response.text();
-      let result: any = null;
-      try {
-        result = JSON.parse(rawText);
-      } catch {
-        result = null;
-      }
-
-      if (!response.ok) {
-        const serverError =
-          (Array.isArray(result) ? result[0]?.message : result?.message) ||
-          `Server returned status ${response.status}`;
-        throw new Error(serverError);
-      }
-
-      // Tutup juga transaksi terbuka lainnya untuk aset yang sama jika user mencentang
-      if (solveCloseRelated && relatedOpenHeaders.length > 0) {
-        for (const rel of relatedOpenHeaders) {
-          try {
-            const relFormData = new FormData();
-            relFormData.append('assetId', rel.assetId);
-            relFormData.append('descs', rel.descs || '');
-            relFormData.append('hasilPemeriksaan', solveHasilPemeriksaan.trim());
-            relFormData.append('catatanTeknis', solveCatatanTeknis.trim());
-            relFormData.append('nextMaintenance', normalizedNext);
-            relFormData.append('pic', solvePic.trim() || rel.pic || 'Umum');
-            relFormData.append('rowId', rel.rowId);
-            relFormData.append('noTransaksi', rel.noTransaksi);
-            relFormData.append('status', 'CLOSED');
-
-            await fetch(`${API_BASE_URL}/savelogbook`, {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${token}` },
-              body: relFormData,
-            });
-          } catch (e) {
-            console.log('Error closing related logbook:', rel.rowId, e);
-          }
-        }
-      }
-
-      const closedCount = 1 + (solveCloseRelated ? relatedOpenHeaders.length : 0);
       Alert.alert(
-        'Pemeliharaan Selesai',
-        `Transaksi ${selectedDetail.noTransaksi || '#' + selectedDetail.rowId} ${
-          closedCount > 1 ? `dan ${closedCount - 1} transaksi terkait lainnya ` : ''
-        }berhasil ditandai SELESAI (CLOSED).\n\nPeringatan di Beranda telah dinonaktifkan.`
+        'Tiket Selesai',
+        `Tiket "${selectedDetail.jadwalPerawatan || 'Corrective'}" berhasil ditutup (CLOSED).`,
       );
-
-      setIsSolveModalVisible(false);
+      setIsSolveCmVisible(false);
       setIsDetailModalVisible(false);
       setSelectedDetail(null);
-      fetchLogBookHeaders(false);
-    } catch (error: any) {
-      Alert.alert('Gagal', error?.message || 'Terjadi kesalahan saat menyimpan status selesai.');
-      console.error(error);
+      fetchAllData(false);
+    } catch (err: any) {
+      Alert.alert('Gagal', err?.message || 'Gagal menyelesaikan tiket.');
     } finally {
       setIsSubmittingSolve(false);
     }
   };
 
-  // Helper buka kembali (re-open) transaksi yang sudah closed
-  const handleReopenLogBook = (item: LogBookDetail) => {
+  const handleReopenTicket = (item: LogBookDetail) => {
     Alert.alert(
-      'Buka Kembali Transaksi?',
-      `Apakah Anda yakin ingin membuka kembali status transaksi ${item.noTransaksi || '#' + item.rowId} menjadi OPEN?`,
+      'Buka Kembali Tiket?',
+      `Buka kembali "${item.jadwalPerawatan || 'tiket ini'}" ke status OPEN?`,
       [
         { text: 'Batal', style: 'cancel' },
         {
@@ -633,1680 +799,1542 @@ export default function LogBookScreen() {
               const token = await SecureStore.getItemAsync('user_token');
               if (!token) return;
               const formData = new FormData();
+              formData.append('rowId', item.rowId);
               formData.append('assetId', item.assetId);
-              formData.append('descs', item.descs || '');
-              formData.append('hasilPemeriksaan', item.hasilPemeriksaan);
+              formData.append('maintenanceType', item.maintenanceType || 'CORRECTIVE');
               formData.append('jadwalPerawatan', item.jadwalPerawatan || '');
+              formData.append('hasilPemeriksaan', item.hasilPemeriksaan || '');
               formData.append('logMasalah', item.logMasalah || '');
               formData.append('perijinanSertifikasi', item.perijinanSertifikasi || '');
               formData.append('catatanTeknis', item.catatanTeknis || '');
               formData.append('nextMaintenance', normalizeDateToISO(item.nextMaintenance || ''));
               formData.append('pic', item.pic || '');
-              formData.append('rowId', item.rowId);
-              formData.append('noTransaksi', item.noTransaksi);
+              if (item.priority) formData.append('priority', item.priority);
               formData.append('status', 'OPEN');
 
-              const response = await fetch(`${API_BASE_URL}/savelogbook`, {
+              const res = await fetch(`${API_BASE_URL}/savelogbook`, {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${token}` },
                 body: formData,
               });
-
-              if (!response.ok) {
-                throw new Error(`Server returned status ${response.status}`);
-              }
-
-              Alert.alert('Sukses', 'Status transaksi telah dibuka kembali (OPEN).');
+              if (!res.ok) throw new Error(`Status ${res.status}`);
+              Alert.alert('Sukses', 'Tiket telah dibuka kembali (OPEN).');
               setIsDetailModalVisible(false);
-              fetchLogBookHeaders(false);
+              fetchAllData(false);
             } catch (err: any) {
               Alert.alert('Gagal', err?.message || 'Gagal membuka kembali.');
             }
           },
         },
-      ]
+      ],
+    );
+  };
+
+  const renderDueBadge = (sched: PmScheduleItem) => {
+    if (sched.isActive !== 'Y') {
+      return (
+        <View style={[styles.badge, { backgroundColor: '#EAECEF' }]}>
+          <Text style={[styles.badgeText, { color: '#57606A' }]}>NONAKTIF</Text>
+        </View>
+      );
+    }
+    if (sched.statusDue === 'OVERDUE') {
+      return (
+        <View style={[styles.badge, { backgroundColor: '#FFEBE9' }]}>
+          <Text style={[styles.badgeText, { color: '#CF222E' }]}>
+            TERLAMBAT {Math.abs(sched.diffDays)}H
+          </Text>
+        </View>
+      );
+    }
+    if (sched.statusDue === 'TODAY') {
+      return (
+        <View style={[styles.badge, { backgroundColor: '#FFEBE9' }]}>
+          <Text style={[styles.badgeText, { color: '#CF222E' }]}>HARI INI</Text>
+        </View>
+      );
+    }
+    if (sched.statusDue === 'UPCOMING_7D') {
+      return (
+        <View style={[styles.badge, { backgroundColor: '#FFF8C5' }]}>
+          <Text style={[styles.badgeText, { color: '#9A6700' }]}>H-{sched.diffDays}</Text>
+        </View>
+      );
+    }
+    return (
+      <View style={[styles.badge, { backgroundColor: '#E6F6EC' }]}>
+        <Text style={[styles.badgeText, { color: '#1A7F37' }]}>TERJADWAL</Text>
+      </View>
     );
   };
 
   return (
     <View style={styles.screen}>
-      {/* Header Bar */}
+      {/* Top Bar */}
       <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 16) }]}>
-        <TouchableOpacity
-          style={styles.backIconButton}
-          onPress={() => router.back()}
-          activeOpacity={0.7}
-        >
-          <Ionicons name="arrow-back" size={24} color="#1F2328" />
+        <TouchableOpacity style={styles.backButton} onPress={() => router.back()} activeOpacity={0.7}>
+          <Ionicons name="arrow-back" size={24} color={PaperTheme.textPrimary} />
         </TouchableOpacity>
         <View style={styles.titleContainer}>
-          <Text style={styles.screenTitle}>Log Book Aset</Text>
-          <Text style={styles.screenSubtitle}>
-            {assetId ? assetId : (rowId ? `ID #${rowId}` : '100 Riwayat Transaksi Terkini')}
+          <Text style={styles.screenTitle}>Maintenance & Log Book</Text>
+          <Text style={styles.screenSubtitle} numberOfLines={1}>
+            {assetId ? `${assetId}${descs ? ` • ${descs}` : ''}` : 'Jadwal PM & Tiket CM'}
           </Text>
         </View>
         <View style={{ width: 40 }} />
       </View>
 
-      {/* Tombol Aksi Catat Transaksi Baru (Disembunyikan jika mode Aksi Cepat / Global) */}
+      {/* Asset Mode Action Buttons */}
       {!isGlobalMode && (
-        <View style={styles.actionBanner}>
-          <TouchableOpacity
-            style={styles.addLogButton}
-            onPress={openNewFormModal}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="add-circle" size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
-            <Text style={styles.addLogButtonText}>+ CATAT LOG BOOK BARU</Text>
+        <View style={styles.actionRow}>
+          <TouchableOpacity style={styles.pmActionBtn} onPress={openNewPmModal} activeOpacity={0.8}>
+            <Ionicons name="calendar-outline" size={17} color="#FFFFFF" />
+            <Text style={styles.actionBtnText}>+ Jadwal PM</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.cmActionBtn} onPress={openNewCmModal} activeOpacity={0.8}>
+            <Ionicons name="warning-outline" size={17} color="#FFFFFF" />
+            <Text style={styles.actionBtnText}>+ Lapor Kerusakan</Text>
           </TouchableOpacity>
         </View>
       )}
 
-      {/* Konten Utama: Daftar Kartu Header Transaksi */}
+      {/* Main Type Tabs: Semua | Preventive | Corrective */}
+      <View style={styles.tabsRow}>
+        {(
+          [
+            { key: 'all', label: 'Semua' },
+            { key: 'preventive', label: `Preventive (${activeSchedules.length})` },
+            { key: 'corrective', label: `Corrective (${openCmCount} aktif)` },
+          ] as Array<{ key: MaintenanceTab; label: string }>
+        ).map((t) => {
+          const active = activeTab === t.key;
+          return (
+            <TouchableOpacity
+              key={t.key}
+              style={[styles.tabPill, active && styles.tabPillActive]}
+              onPress={() => setActiveTab(t.key)}
+              activeOpacity={0.75}
+            >
+              <Text style={[styles.tabText, active && styles.tabTextActive]} numberOfLines={1}>
+                {t.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {/* Urgency Filter Chips */}
+      <View style={styles.filterRow}>
+        <TouchableOpacity
+          style={[styles.filterChip, selectedFilter === 'all' && styles.filterChipActive]}
+          onPress={() => setSelectedFilter('all')}
+        >
+          <Text style={[styles.filterChipText, selectedFilter === 'all' && styles.filterChipTextActive]}>
+            Semua
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[
+            styles.filterChip,
+            selectedFilter === 'urgent' && styles.filterChipDanger,
+          ]}
+          onPress={() => setSelectedFilter('urgent')}
+        >
+          <Text
+            style={[
+              styles.filterChipText,
+              selectedFilter === 'urgent' && styles.filterChipTextActive,
+            ]}
+          >
+            Mendesak ({urgentScheduleCount + openCmCount})
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[
+            styles.filterChip,
+            selectedFilter === 'upcoming' && styles.filterChipWarning,
+          ]}
+          onPress={() => setSelectedFilter('upcoming')}
+        >
+          <Text
+            style={[
+              styles.filterChipText,
+              selectedFilter === 'upcoming' && styles.filterChipTextActive,
+            ]}
+          >
+            7 Hari ({upcomingScheduleCount})
+          </Text>
+        </TouchableOpacity>
+      </View>
+
       {isLoading ? (
         <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color="#0969DA" />
-          <Text style={styles.loadingText}>Memuat riwayat transaksi...</Text>
+          <ActivityIndicator size="large" color={PaperTheme.accentColor} />
+          <Text style={styles.loadingText}>Memuat data maintenance...</Text>
         </View>
       ) : (
         <ScrollView
-          style={styles.container}
+          style={styles.scrollView}
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: Math.max(insets.bottom + 20, 40) },
+            { paddingBottom: Math.max(insets.bottom + 24, 40) },
           ]}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
               onRefresh={onRefresh}
-              tintColor="#0969DA"
-              colors={['#0969DA']}
+              tintColor={PaperTheme.accentColor}
+              colors={[PaperTheme.accentColor]}
             />
           }
         >
-          {headers.length === 0 ? (
-            <View style={styles.emptyContainer}>
-              <Ionicons name="documents-outline" size={60} color="#8C959F" />
-              <Text style={styles.emptyTitle}>Belum Ada Riwayat Transaksi</Text>
-              <Text style={styles.emptySubtitle}>
-                {isGlobalMode
-                  ? 'Belum ada transaksi log book yang tercatat pada sistem.'
-                  : `Aset ${assetId || `#${rowId}`} belum memiliki transaksi log book tercatat.`}
-              </Text>
-              {!isGlobalMode && (
-                <TouchableOpacity
-                  style={[styles.addLogButton, { marginTop: 20, width: '100%' }]}
-                  onPress={openNewFormModal}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons name="add-circle" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
-                  <Text style={styles.addLogButtonText}>CATAT TRANSAKSI PERTAMA</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          ) : (
-            <>
-              <Text style={styles.sectionHeaderTitle}>
-                {isGlobalMode ? `100 TRANSAKSI TERBARU (${headers.length})` : `RIWAYAT TRANSAKSI (${headers.length})`}
+          {/* SECTION 1: MASTER JADWAL PREVENTIVE MAINTENANCE */}
+          {activeTab !== 'corrective' && (
+            <View style={styles.sectionBlock}>
+              <Text style={styles.sectionHeader}>
+                JADWAL PREVENTIVE MAINTENANCE ({displayedSchedules.length})
               </Text>
 
-              {/* Filter Chips Lapis 2 Safety Net */}
-              <View style={styles.filterChipsRow}>
-                <TouchableOpacity
-                  style={[styles.filterChip, selectedFilter === 'all' && styles.filterChipActive]}
-                  onPress={() => setSelectedFilter('all')}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.filterChipText, selectedFilter === 'all' && styles.filterChipTextActive]}>
-                    Semua ({headers.length})
+              {displayedSchedules.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <Ionicons name="calendar-clear-outline" size={32} color={PaperTheme.textMuted} />
+                  <Text style={styles.emptyCardTitle}>Tidak ada jadwal PM</Text>
+                  <Text style={styles.emptyCardSub}>
+                    {!isGlobalMode
+                      ? 'Tambahkan jadwal rutin (mingguan/bulanan/tahunan) untuk pengingat otomatis.'
+                      : 'Tidak ada jadwal preventive yang cocok dengan filter saat ini.'}
                   </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.filterChip,
-                    selectedFilter === 'urgent' && styles.filterChipActiveDanger,
-                    urgentCount > 0 && selectedFilter !== 'urgent' && styles.filterChipOutlineDanger,
-                  ]}
-                  onPress={() => setSelectedFilter('urgent')}
-                  activeOpacity={0.7}
-                >
-                  <Text
-                    style={[
-                      styles.filterChipText,
-                      urgentCount > 0 && { color: '#CF222E' },
-                      selectedFilter === 'urgent' && styles.filterChipTextActiveDanger,
-                    ]}
-                  >
-                    Butuh Servis ({urgentCount})
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.filterChip,
-                    selectedFilter === 'upcoming' && styles.filterChipActiveWarning,
-                    upcomingCount > 0 && selectedFilter !== 'upcoming' && styles.filterChipOutlineWarning,
-                  ]}
-                  onPress={() => setSelectedFilter('upcoming')}
-                  activeOpacity={0.7}
-                >
-                  <Text
-                    style={[
-                      styles.filterChipText,
-                      upcomingCount > 0 && { color: '#9A6700' },
-                      selectedFilter === 'upcoming' && styles.filterChipTextActiveWarning,
-                    ]}
-                  >
-                    7 Hari ({upcomingCount})
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              {displayedHeaders.length === 0 ? (
-                <View style={styles.emptyFilterBox}>
-                  <Ionicons name="filter-outline" size={28} color="#8C959F" style={{ marginBottom: 8 }} />
-                  <Text style={styles.emptyFilterText}>Tidak ada riwayat log book untuk filter ini.</Text>
                 </View>
               ) : (
-                displayedHeaders.map((item, index) => {
-                  const { status: dueStatus, diffDays } = getDueStatus(item.nextMaintenance);
-                  const isClosed = isItemClosed(item.status);
-                  const isOverdue = !isClosed && dueStatus === 'OVERDUE';
-                  const isToday = !isClosed && dueStatus === 'TODAY';
-                  const isUpcoming = !isClosed && dueStatus === 'UPCOMING_7D';
-
-                  return (
-                    <TouchableOpacity
-                      key={item.rowId ? `${item.rowId}-${index}` : index.toString()}
-                      style={[
-                        styles.headerCard,
-                        isClosed && styles.headerCardClosed,
-                        isOverdue && styles.headerCardOverdue,
-                        isToday && styles.headerCardToday,
-                      ]}
-                      onPress={() => handleSelectHeader(item)}
-                      activeOpacity={0.7}
-                    >
-                      {/* Baris Info Aset (Hanya muncul saat mode Aksi Cepat / Global) */}
-                      {isGlobalMode && (item.assetId || item.descs) ? (
-                        <View style={styles.assetInfoBadge}>
-                          <Ionicons name="cube-outline" size={12} color="#0969DA" style={{ marginRight: 4 }} />
-                          <Text style={styles.assetInfoText} numberOfLines={1}>
-                            <Text style={styles.assetInfoBold}>{item.assetId || '-'}</Text>
-                            {item.descs ? ` • ${item.descs}` : ''}
-                          </Text>
-                        </View>
-                      ) : null}
-                      {/* Baris Atas: Nomor Transaksi & Tanggal */}
-                      <View style={styles.headerCardTop}>
-                        <View style={styles.noTransBadge}>
-                          <Ionicons name="receipt-outline" size={13} color="#0969DA" style={{ marginRight: 4 }} />
-                          <Text style={styles.noTransText}>
-                            {item.noTransaksi || `TRX #${item.rowId}`}
-                          </Text>
-                        </View>
-                        <View style={styles.dateBadge}>
-                          <Ionicons name="calendar-outline" size={12} color="#656D76" style={{ marginRight: 4 }} />
-                          <Text style={styles.dateText}>{item.tglTransaksi || '-'}</Text>
-                        </View>
-                      </View>
-
-                      {/* Baris Tengah: Hasil Pemeriksaan */}
-                      <View style={styles.headerCardMiddle}>
-                        <Ionicons
-                          name={isClosed ? "checkmark-done-circle" : "checkmark-circle"}
-                          size={18}
-                          color={isClosed ? "#0E9F6E" : "#1A7F37"}
-                          style={{ marginRight: 8 }}
-                        />
-                        <Text style={[styles.headerHasilText, isClosed && { color: '#03543F' }]} numberOfLines={2}>
-                          {item.hasilPemeriksaan || 'Pemeriksaan rutin'}
+                displayedSchedules.map((sched) => (
+                  <View
+                    key={sched.scheduleId}
+                    style={[
+                      styles.card,
+                      sched.isActive !== 'Y' && { opacity: 0.6 },
+                    ]}
+                  >
+                    <View style={styles.cardTopRow}>
+                      <View style={styles.typePillPm}>
+                        <Ionicons name="repeat-outline" size={12} color={PaperTheme.accentColor} />
+                        <Text style={styles.typePillPmText}>
+                          {formatIntervalLabel(sched.intervalValue, sched.intervalUnit)}
                         </Text>
                       </View>
+                      {renderDueBadge(sched)}
+                    </View>
 
-                      {/* Baris Bawah: PIC, Next Maintenance, dan Chevron */}
-                      <View style={styles.headerCardBottom}>
-                        <View style={styles.metaRow}>
-                          <View style={styles.metaItem}>
-                            <Ionicons name="person-outline" size={12} color="#656D76" style={{ marginRight: 4 }} />
-                            <Text style={styles.metaText}>{item.pic || 'Umum'}</Text>
-                          </View>
-                          {isClosed ? (
-                            <View style={[styles.dueBadgePill, styles.dueBadgePillSuccess]}>
-                              <Ionicons name="checkmark-done-circle" size={11} color="#03543F" style={{ marginRight: 4 }} />
-                              <Text style={styles.dueBadgePillTextSuccess}>Selesai (Closed)</Text>
-                            </View>
-                          ) : item.nextMaintenance ? (
-                            <View
-                              style={[
-                                styles.dueBadgePill,
-                                isOverdue || isToday
-                                  ? styles.dueBadgePillDanger
-                                  : isUpcoming
-                                  ? styles.dueBadgePillWarning
-                                  : null,
-                              ]}
-                            >
-                              <Ionicons
-                                name={isOverdue || isToday ? 'warning' : isUpcoming ? 'alarm-outline' : 'time-outline'}
-                                size={11}
-                                color={isOverdue || isToday ? '#CF222E' : isUpcoming ? '#9A6700' : '#656D76'}
-                                style={{ marginRight: 4 }}
-                              />
-                              <Text
-                                style={[
-                                  styles.dueBadgePillText,
-                                  isOverdue || isToday
-                                    ? styles.dueBadgePillTextDanger
-                                    : isUpcoming
-                                    ? styles.dueBadgePillTextWarning
-                                    : null,
-                                ]}
-                              >
-                                {isOverdue
-                                  ? `Lewat ${Math.abs(diffDays)}h (${item.nextMaintenance})`
-                                  : isToday
-                                  ? `Hari Ini (${item.nextMaintenance})`
-                                  : isUpcoming
-                                  ? `H-${diffDays} (${item.nextMaintenance})`
-                                  : item.nextMaintenance}
-                              </Text>
-                            </View>
-                          ) : null}
-                        </View>
-                        <View style={styles.actionHint}>
-                          <Text style={styles.actionHintText}>Lihat Detil</Text>
-                          <Ionicons name="chevron-forward" size={14} color="#0969DA" />
-                        </View>
+                    <Text style={styles.cardTitle}>{sched.title}</Text>
+                    {isGlobalMode ? (
+                      <Text style={styles.cardAssetSub} numberOfLines={1}>
+                        {sched.assetId} • {sched.descs}
+                      </Text>
+                    ) : null}
+
+                    <View style={styles.metaGrid}>
+                      <View style={styles.metaItem}>
+                        <Ionicons name="calendar-outline" size={14} color={PaperTheme.textSecondary} />
+                        <Text style={styles.metaText}>Jatuh Tempo: {sched.nextDueDate || '-'}</Text>
                       </View>
-                    </TouchableOpacity>
-                  );
-                })
+                      <View style={styles.metaItem}>
+                        <Ionicons name="person-outline" size={14} color={PaperTheme.textSecondary} />
+                        <Text style={styles.metaText}>PIC: {sched.pic || 'Umum'}</Text>
+                      </View>
+                    </View>
+
+                    {sched.lastPerformedDate ? (
+                      <Text style={styles.lastDoneText}>
+                        Terakhir dikerjakan: {sched.lastPerformedDate}
+                      </Text>
+                    ) : null}
+
+                    <View style={styles.cardActions}>
+                      {sched.isActive === 'Y' ? (
+                        <TouchableOpacity
+                          style={styles.completePmBtn}
+                          onPress={() => openCompletePmModal(sched)}
+                          activeOpacity={0.8}
+                        >
+                          <Ionicons name="checkmark-done-outline" size={16} color="#FFFFFF" />
+                          <Text style={styles.completePmBtnText}>Selesaikan PM</Text>
+                        </TouchableOpacity>
+                      ) : null}
+
+                      <TouchableOpacity
+                        style={styles.secondaryCardBtn}
+                        onPress={() => openEditPmModal(sched)}
+                      >
+                        <Ionicons name="create-outline" size={15} color={PaperTheme.textPrimary} />
+                        <Text style={styles.secondaryCardBtnText}>Edit</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.secondaryCardBtn}
+                        onPress={() => handleTogglePmSchedule(sched)}
+                      >
+                        <Ionicons
+                          name={sched.isActive === 'Y' ? 'pause-circle-outline' : 'play-circle-outline'}
+                          size={15}
+                          color={sched.isActive === 'Y' ? PaperTheme.danger : PaperTheme.success}
+                        />
+                        <Text
+                          style={[
+                            styles.secondaryCardBtnText,
+                            { color: sched.isActive === 'Y' ? PaperTheme.danger : PaperTheme.success },
+                          ]}
+                        >
+                          {sched.isActive === 'Y' ? 'Nonaktifkan' : 'Aktifkan'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))
               )}
-            </>
+            </View>
           )}
 
-          {/* Tombol Kembali ke Detail Aset */}
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => router.back()}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.backButtonText}>KEMBALI KE DETAIL ASET</Text>
-          </TouchableOpacity>
+          {/* SECTION 2: RIWAYAT LOGBOOK & TIKET CORRECTIVE */}
+          <View style={styles.sectionBlock}>
+            <Text style={styles.sectionHeader}>
+              {activeTab === 'corrective'
+                ? `TIKET CORRECTIVE MAINTENANCE (${displayedHeaders.length})`
+                : activeTab === 'preventive'
+                  ? `RIWAYAT EKSEKUSI PREVENTIVE (${displayedHeaders.length})`
+                  : `RIWAYAT LOG BOOK & TIKET (${displayedHeaders.length})`}
+            </Text>
+
+            {displayedHeaders.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Ionicons name="documents-outline" size={32} color={PaperTheme.textMuted} />
+                <Text style={styles.emptyCardTitle}>Belum ada transaksi</Text>
+                <Text style={styles.emptyCardSub}>
+                  {activeTab === 'corrective'
+                    ? 'Belum ada laporan kerusakan yang cocok dengan filter.'
+                    : 'Belum ada riwayat perawatan tercatat.'}
+                </Text>
+              </View>
+            ) : (
+              displayedHeaders.map((item) => {
+                const isCm = item.maintenanceType === 'CORRECTIVE';
+                const statusStyle = getStatusBadgeStyle(item.status);
+                const prioStyle = isCm ? getPriorityStyle(item.priority) : null;
+
+                return (
+                  <TouchableOpacity
+                    key={item.rowId}
+                    style={styles.card}
+                    onPress={() => handleSelectHeader(item)}
+                    activeOpacity={0.75}
+                  >
+                    <View style={styles.cardTopRow}>
+                      <View style={styles.badgesLeft}>
+                        <View style={isCm ? styles.typePillCm : styles.typePillPm}>
+                          <Text style={isCm ? styles.typePillCmText : styles.typePillPmText}>
+                            {isCm ? 'CORRECTIVE' : 'PREVENTIVE'}
+                          </Text>
+                        </View>
+                        {prioStyle ? (
+                          <View style={[styles.badge, { backgroundColor: prioStyle.bg }]}>
+                            <Text style={[styles.badgeText, { color: prioStyle.text }]}>
+                              {prioStyle.label}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      <View style={[styles.badge, { backgroundColor: statusStyle.bg }]}>
+                        <Text style={[styles.badgeText, { color: statusStyle.text }]}>
+                          {statusStyle.label}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.cardTitle} numberOfLines={2}>
+                      {item.jadwalPerawatan || item.logMasalah || item.hasilPemeriksaan || 'Maintenance'}
+                    </Text>
+
+                    {isGlobalMode ? (
+                      <Text style={styles.cardAssetSub} numberOfLines={1}>
+                        {item.assetId} • {item.descs}
+                      </Text>
+                    ) : null}
+
+                    <Text style={styles.cardBodyPreview} numberOfLines={2}>
+                      {isCm
+                        ? item.logMasalah || item.hasilPemeriksaan
+                        : item.hasilPemeriksaan}
+                    </Text>
+
+                    <View style={styles.metaGrid}>
+                      <View style={styles.metaItem}>
+                        <Ionicons name="time-outline" size={14} color={PaperTheme.textSecondary} />
+                        <Text style={styles.metaText}>{item.tglTransaksi || '-'}</Text>
+                      </View>
+                      <View style={styles.metaItem}>
+                        <Ionicons name="person-outline" size={14} color={PaperTheme.textSecondary} />
+                        <Text style={styles.metaText}>PIC: {item.pic || 'Umum'}</Text>
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })
+            )}
+          </View>
         </ScrollView>
       )}
 
-      {/* ========================================================================= */}
-      {/* 1. MODAL DETAIL TRANSAKSI LOG BOOK (TAMPIL KETIKA HEADER DIKLIK)           */}
-      {/* ========================================================================= */}
+      {/* MODAL 1: ADD / EDIT MASTER PM SCHEDULE */}
       <Modal
-        visible={isDetailModalVisible}
+        visible={isPmModalVisible}
         animationType="slide"
-        transparent={true}
-        onRequestClose={() => setIsDetailModalVisible(false)}
+        transparent
+        onRequestClose={() => setIsPmModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={[styles.detailModalContent, { paddingBottom: Math.max(insets.bottom + 15, 30) }]}>
-            {/* Header Modal Detail */}
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalBackdrop}
+        >
+          <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitle}>Rincian Log Book</Text>
-                <Text style={styles.modalSubtitle}>
-                  {selectedDetail?.noTransaksi || `Transaksi #${selectedDetail?.rowId}`}
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={styles.modalCloseButton}
-                onPress={() => setIsDetailModalVisible(false)}
-              >
-                <Ionicons name="close" size={22} color="#1F2328" />
+              <Text style={styles.modalTitle}>
+                {editingScheduleId ? 'Edit Jadwal PM' : 'Tambah Jadwal PM Rutin'}
+              </Text>
+              <TouchableOpacity onPress={() => setIsPmModalVisible(false)}>
+                <Ionicons name="close" size={22} color={PaperTheme.textPrimary} />
               </TouchableOpacity>
             </View>
 
-            {isDetailLoading ? (
-              <View style={[styles.centerContainer, { paddingVertical: 40 }]}>
-                <ActivityIndicator size="large" color="#0969DA" />
-                <Text style={styles.loadingText}>Mengambil rincian transaksi...</Text>
+            <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+              <Text style={styles.inputLabel}>Nama Jadwal Rutin *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Misal: Warming Up Mingguan, Ganti Oli 6 Bulanan"
+                value={pmTitle}
+                onChangeText={setPmTitle}
+              />
+
+              <Text style={styles.inputLabel}>Interval Pengulangan *</Text>
+              <View style={styles.intervalRow}>
+                <TextInput
+                  style={[styles.input, { width: 80, textAlign: 'center', marginBottom: 0 }]}
+                  keyboardType="numeric"
+                  value={pmIntervalValue}
+                  onChangeText={setPmIntervalValue}
+                />
+                <View style={styles.unitChipsRow}>
+                  {INTERVAL_UNITS.map((u) => (
+                    <TouchableOpacity
+                      key={u.value}
+                      style={[
+                        styles.unitChip,
+                        pmIntervalUnit === u.value && styles.unitChipActive,
+                      ]}
+                      onPress={() => setPmIntervalUnit(u.value)}
+                    >
+                      <Text
+                        style={[
+                          styles.unitChipText,
+                          pmIntervalUnit === u.value && styles.unitChipTextActive,
+                        ]}
+                      >
+                        {u.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
               </View>
-            ) : selectedDetail ? (() => {
-              const isDetailClosed = isItemClosed(selectedDetail.status);
-              const { status: detailDueStatus, diffDays: detailDiffDays } = getDueStatus(selectedDetail.nextMaintenance);
-              const isDetailOverdue = !isDetailClosed && (detailDueStatus === 'OVERDUE' || detailDueStatus === 'TODAY');
 
-              return (
-                <ScrollView style={styles.modalFormScroll} showsVerticalScrollIndicator={false}>
-                  {/* Status Banner */}
-                  {isDetailClosed ? (
-                    <View style={styles.statusBannerSuccess}>
-                      <Ionicons name="checkmark-done-circle" size={22} color="#1A7F37" />
-                      <View style={{ marginLeft: 10, flex: 1 }}>
-                        <Text style={styles.statusBannerTitleSuccess}>STATUS: SELESAI (CLOSED)</Text>
-                        <Text style={styles.statusBannerDescSuccess}>
-                          Pemeliharaan ini telah diselesaikan dan tidak aktif di peringatan Beranda.
-                        </Text>
-                      </View>
-                    </View>
-                  ) : (
-                    <View style={isDetailOverdue ? styles.statusBannerDanger : styles.statusBannerWarning}>
-                      <Ionicons
-                        name={isDetailOverdue ? "warning" : "time-outline"}
-                        size={22}
-                        color={isDetailOverdue ? "#CF222E" : "#9A6700"}
-                      />
-                      <View style={{ marginLeft: 10, flex: 1 }}>
-                        <Text style={isDetailOverdue ? styles.statusBannerTitleDanger : styles.statusBannerTitleWarning}>
-                          {isDetailOverdue ? "STATUS: BUTUH SERVIS (JATUH TEMPO)" : "STATUS: TERJADWAL / OPEN"}
-                        </Text>
-                        <Text style={isDetailOverdue ? styles.statusBannerDescDanger : styles.statusBannerDescWarning}>
-                          {isDetailOverdue
-                            ? `Jadwal servis telah lewat ${Math.abs(detailDiffDays)} hari (${selectedDetail.nextMaintenance || '-'}). Selesaikan pemeliharaan untuk menghentikan peringatan Beranda.`
-                            : `Jadwal pemeliharaan: ${selectedDetail.nextMaintenance || '-'}`}
-                        </Text>
-                      </View>
-                    </View>
-                  )}
+              <Text style={[styles.inputLabel, { marginTop: 14 }]}>
+                Tanggal Jatuh Tempo Berikutnya *
+              </Text>
+              <TouchableOpacity
+                style={styles.dateButton}
+                onPress={() => setShowPmDatePicker(true)}
+              >
+                <Ionicons name="calendar-outline" size={18} color={PaperTheme.accentColor} />
+                <Text style={styles.dateButtonText}>{pmNextDueDate || 'Pilih Tanggal'}</Text>
+              </TouchableOpacity>
+              {showPmDatePicker && (
+                <DateTimePicker
+                  value={pmPickerDate}
+                  mode="date"
+                  display="default"
+                  onChange={handlePmDateChange}
+                />
+              )}
 
-                  {/* Ringkasan Header Transaksi */}
-                  <View style={styles.detailMetaCard}>
-                    <View style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>Nomor Transaksi:</Text>
-                      <Text style={styles.detailValHighlight}>{selectedDetail.noTransaksi || '-'}</Text>
-                    </View>
-                    <View style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>Tanggal Transaksi:</Text>
-                      <Text style={styles.detailVal}>{selectedDetail.tglTransaksi || '-'}</Text>
-                    </View>
-                    <View style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>Petugas (PIC):</Text>
-                      <Text style={styles.detailVal}>{selectedDetail.pic || '-'}</Text>
-                    </View>
+              <View style={{ marginTop: 14 }}>
+                <PicPicker
+                  label="PIC Default Jadwal"
+                  value={pmPic}
+                  users={activeUsers}
+                  onChange={setPmPic}
+                  allowEmpty
+                  emptyLabel="Ikuti PIC default aset"
+                  helperText="Perubahan PIC di sini berlaku permanen untuk siklus & pengingat FCM berikutnya (tidak mengubah riwayat logbook lama)."
+                />
+              </View>
+
+              <Text style={styles.inputLabel}>Catatan / Checklist</Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                multiline
+                placeholder="Langkah pemeriksaan rutin..."
+                value={pmNotes}
+                onChangeText={setPmNotes}
+              />
+            </ScrollView>
+
+            <View style={styles.modalFooter}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => setIsPmModalVisible(false)}
+              >
+                <Text style={styles.cancelBtnText}>Batal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.submitBtn}
+                onPress={handleSavePmSchedule}
+                disabled={isSavingPm}
+              >
+                {isSavingPm ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.submitBtnText}>Simpan Jadwal</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* MODAL 2: COMPLETE / EXECUTE PM SCHEDULE */}
+      <Modal
+        visible={isCompletePmVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setIsCompletePmVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalBackdrop}
+        >
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Selesaikan Preventive Maintenance</Text>
+              <TouchableOpacity onPress={() => setIsCompletePmVisible(false)}>
+                <Ionicons name="close" size={22} color={PaperTheme.textPrimary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+              {completingSchedule ? (
+                <View style={styles.infoBanner}>
+                  <Ionicons name="information-circle-outline" size={18} color={PaperTheme.accentColor} />
+                  <Text style={styles.infoBannerText}>
+                    {completingSchedule.title} ({formatIntervalLabel(completingSchedule.intervalValue, completingSchedule.intervalUnit)}). Jadwal jatuh tempo berikutnya akan otomatis dimajukan setelah disimpan.
+                  </Text>
+                </View>
+              ) : null}
+
+              <PicPicker
+                label="PIC Pelaksana (Eksekusi Kali Ini)"
+                value={completePic}
+                users={activeUsers}
+                onChange={setCompletePic}
+                helperText="Ubah hanya jika dikerjakan oleh teknisi pengganti/backup untuk 1x eksekusi ini saja (tidak mengubah PIC tetap jadwal)."
+              />
+
+              <Text style={styles.inputLabel}>Hasil Pemeriksaan *</Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                multiline
+                placeholder="Misal: Tegangan stabil 380V, kondisi normal"
+                value={completeHasil}
+                onChangeText={setCompleteHasil}
+              />
+
+              <Text style={styles.inputLabel}>Temuan / Log Masalah (Opsional)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Kosongkan jika tidak ada kendala"
+                value={completeLogMasalah}
+                onChangeText={setCompleteLogMasalah}
+              />
+
+              <Text style={styles.inputLabel}>Perijinan / Sertifikasi (Opsional)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Nomor sertifikat / masa berlaku"
+                value={completeSertifikasi}
+                onChangeText={setCompleteSertifikasi}
+              />
+
+              <Text style={styles.inputLabel}>Catatan Teknis (Opsional)</Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                multiline
+                placeholder="Tindakan pelumasan, penggantian filter, dll."
+                value={completeCatatan}
+                onChangeText={setCompleteCatatan}
+              />
+            </ScrollView>
+
+            <View style={styles.modalFooter}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => setIsCompletePmVisible(false)}
+              >
+                <Text style={styles.cancelBtnText}>Batal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.submitBtn, { backgroundColor: PaperTheme.success }]}
+                onPress={handleCompletePm}
+                disabled={isCompletingPm}
+              >
+                {isCompletingPm ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.submitBtnText}>Selesaikan PM</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* MODAL 3: CREATE / EDIT CORRECTIVE TICKET (OR EDIT LOG) */}
+      <Modal
+        visible={isCmModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setIsCmModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalBackdrop}
+        >
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>
+                {editingRowId
+                  ? editingType === 'CORRECTIVE'
+                    ? 'Edit Tiket Corrective'
+                    : 'Edit Catatan Preventive'
+                  : 'Lapor Kerusakan (Corrective)'}
+              </Text>
+              <TouchableOpacity onPress={() => setIsCmModalVisible(false)}>
+                <Ionicons name="close" size={22} color={PaperTheme.textPrimary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+              <Text style={styles.inputLabel}>Judul / Ringkasan *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Misal: AC Ruang Meeting Bocor, Ban Forklift Retak"
+                value={cmTitle}
+                onChangeText={setCmTitle}
+              />
+
+              {editingType === 'CORRECTIVE' ? (
+                <>
+                  <Text style={styles.inputLabel}>Prioritas Kerusakan</Text>
+                  <View style={styles.priorityRow}>
+                    {PRIORITY_OPTIONS.map((p) => {
+                      const active = cmPriority === p;
+                      return (
+                        <TouchableOpacity
+                          key={p}
+                          style={[styles.prioChip, active && styles.prioChipActive]}
+                          onPress={() => setCmPriority(p)}
+                        >
+                          <Text style={[styles.prioChipText, active && styles.prioChipTextActive]}>
+                            {p}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
                   </View>
+                </>
+              ) : null}
 
-                  {/* Deskripsi Aset */}
-                  {selectedDetail.descs ? (
-                    <View style={styles.descSection}>
-                      <Text style={styles.sectionLabel}>DESKRIPSI ASET</Text>
-                      <Text style={styles.descText}>{selectedDetail.descs}</Text>
-                    </View>
-                  ) : null}
+              <PicPicker
+                label={editingType === 'CORRECTIVE' ? 'PIC Teknisi yang Ditugaskan' : 'PIC Pelaksana'}
+                value={cmPic}
+                users={activeUsers}
+                onChange={setCmPic}
+                helperText="Pilih userId aktif dari secUser agar notifikasi & tanggung jawab tercatat valid."
+              />
 
-                  {/* Hasil Pemeriksaan */}
-                  <View style={styles.section}>
-                    <Text style={styles.sectionLabel}>HASIL PEMERIKSAAN</Text>
-                    <View style={styles.statusBox}>
-                      <Ionicons name="shield-checkmark" size={18} color="#1A7F37" style={{ marginRight: 8 }} />
-                      <Text style={styles.statusText}>{selectedDetail.hasilPemeriksaan || 'Baik'}</Text>
-                    </View>
-                  </View>
+              <Text style={styles.inputLabel}>
+                {editingType === 'CORRECTIVE' ? 'Deskripsi Kerusakan / Masalah *' : 'Log Masalah'}
+              </Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                multiline
+                placeholder="Jelaskan gejala kerusakan, lokasi spesifik, atau dampak operasional..."
+                value={cmLogMasalah}
+                onChangeText={setCmLogMasalah}
+              />
 
-                  {/* Informasi Teknis & Jadwal */}
-                  <View style={styles.section}>
-                    <Text style={styles.sectionLabel}>INFORMASI TEKNIS & PEMELIHARAAN</Text>
-                    <View style={styles.rowInfo}>
-                      <Text style={styles.fieldLabel}>Jadwal Perawatan</Text>
-                      <Text style={styles.fieldValue}>{selectedDetail.jadwalPerawatan || '-'}</Text>
-                    </View>
-                    <View style={styles.rowInfo}>
-                      <Text style={styles.fieldLabel}>Next Maintenance</Text>
-                      <Text style={[styles.fieldValue, { color: '#0969DA', fontWeight: 'bold' }]}>
-                        {selectedDetail.nextMaintenance || '-'}
+              <Text style={styles.inputLabel}>
+                {editingType === 'CORRECTIVE' ? 'Hasil Pemeriksaan Awal (Opsional)' : 'Hasil Pemeriksaan *'}
+              </Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                multiline
+                placeholder="Hasil pengecekan awal..."
+                value={cmHasilPemeriksaan}
+                onChangeText={setCmHasilPemeriksaan}
+              />
+
+              <Text style={styles.inputLabel}>Catatan Teknis</Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                multiline
+                placeholder="Kebutuhan sparepart, tindakan sementara, dll."
+                value={cmCatatanTeknis}
+                onChangeText={setCmCatatanTeknis}
+              />
+            </ScrollView>
+
+            <View style={styles.modalFooter}>
+              <TouchableOpacity style={styles.cancelBtn} onPress={() => setIsCmModalVisible(false)}>
+                <Text style={styles.cancelBtnText}>Batal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.submitBtn,
+                  editingType === 'CORRECTIVE' && { backgroundColor: PaperTheme.danger },
+                ]}
+                onPress={handleSaveCmOrLog}
+                disabled={isSavingCm}
+              >
+                {isSavingCm ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.submitBtnText}>Simpan</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* MODAL 4: DETAIL LOGBOOK / CORRECTIVE TICKET */}
+      <Modal
+        visible={isDetailModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setIsDetailModalVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>
+                {selectedDetail?.maintenanceType === 'CORRECTIVE'
+                  ? 'Detail Corrective'
+                  : 'Detail Preventive'}
+              </Text>
+              <TouchableOpacity onPress={() => setIsDetailModalVisible(false)}>
+                <Ionicons name="close" size={22} color={PaperTheme.textPrimary} />
+              </TouchableOpacity>
+            </View>
+
+            {isDetailLoading || !selectedDetail ? (
+              <View style={styles.centerContainer}>
+                <ActivityIndicator size="large" color={PaperTheme.accentColor} />
+              </View>
+            ) : (
+              <>
+                <ScrollView style={styles.modalBody}>
+                  <View style={styles.detailBadgesRow}>
+                    <View
+                      style={
+                        selectedDetail.maintenanceType === 'CORRECTIVE'
+                          ? styles.typePillCm
+                          : styles.typePillPm
+                      }
+                    >
+                      <Text
+                        style={
+                          selectedDetail.maintenanceType === 'CORRECTIVE'
+                            ? styles.typePillCmText
+                            : styles.typePillPmText
+                        }
+                      >
+                        {selectedDetail.maintenanceType || 'PREVENTIVE'}
                       </Text>
                     </View>
-                    <View style={styles.rowInfo}>
-                      <Text style={styles.fieldLabel}>Perijinan / Sertifikasi</Text>
-                      <Text style={styles.fieldValue}>{selectedDetail.perijinanSertifikasi || '-'}</Text>
-                    </View>
-                    <View style={styles.infoBlock}>
-                      <Text style={styles.subFieldLabel}>Log Masalah:</Text>
-                      <Text style={styles.subFieldValue}>{selectedDetail.logMasalah || '-'}</Text>
-                    </View>
-                    <View style={styles.infoBlock}>
-                      <Text style={styles.subFieldLabel}>Catatan Teknis:</Text>
-                      <Text style={styles.subFieldValue}>{selectedDetail.catatanTeknis || '-'}</Text>
+                    {selectedDetail.priority ? (
+                      <View
+                        style={[
+                          styles.badge,
+                          {
+                            backgroundColor:
+                              getPriorityStyle(selectedDetail.priority)?.bg || '#F1F3F5',
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.badgeText,
+                            {
+                              color:
+                                getPriorityStyle(selectedDetail.priority)?.text ||
+                                PaperTheme.textPrimary,
+                            },
+                          ]}
+                        >
+                          {selectedDetail.priority}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <View
+                      style={[
+                        styles.badge,
+                        { backgroundColor: getStatusBadgeStyle(selectedDetail.status).bg },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.badgeText,
+                          { color: getStatusBadgeStyle(selectedDetail.status).text },
+                        ]}
+                      >
+                        {getStatusBadgeStyle(selectedDetail.status).label}
+                      </Text>
                     </View>
                   </View>
 
-                  {/* Action Buttons Selesaikan / Edit / Reopen */}
-                  {!isDetailClosed ? (
-                    <View style={styles.detailActionButtonsContainer}>
-                      <TouchableOpacity
-                        style={styles.solveMainButton}
-                        onPress={() => openSolveModal(selectedDetail)}
-                        activeOpacity={0.8}
-                      >
-                        <Ionicons name="checkmark-done-circle" size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
-                        <Text style={styles.solveMainButtonText}>SELESAIKAN PEMELIHARAAN (SOLVED)</Text>
-                      </TouchableOpacity>
+                  <DetailField label="Aset" value={`${selectedDetail.assetId} • ${selectedDetail.descs}`} />
+                  <DetailField label="Judul / Jadwal" value={selectedDetail.jadwalPerawatan || '-'} />
+                  <DetailField label="Tanggal Pencatatan" value={selectedDetail.tglTransaksi || '-'} />
+                  {selectedDetail.reportedBy ? (
+                    <DetailField label="Pelapor" value={selectedDetail.reportedBy} />
+                  ) : null}
+                  <DetailField label="PIC Teknisi" value={selectedDetail.pic || 'Umum'} />
+                  {selectedDetail.completedDate ? (
+                    <DetailField label="Tanggal Selesai" value={selectedDetail.completedDate} />
+                  ) : null}
+                  <DetailField label="Log Masalah" value={selectedDetail.logMasalah || '-'} />
+                  <DetailField label="Hasil Pemeriksaan / Perbaikan" value={selectedDetail.hasilPemeriksaan || '-'} />
+                  <DetailField label="Catatan Teknis" value={selectedDetail.catatanTeknis || '-'} />
+                  {selectedDetail.perijinanSertifikasi ? (
+                    <DetailField label="Perijinan / Sertifikasi" value={selectedDetail.perijinanSertifikasi} />
+                  ) : null}
+                </ScrollView>
 
+                <View style={styles.detailFooter}>
+                  {selectedDetail.maintenanceType === 'CORRECTIVE' &&
+                  !isItemClosed(selectedDetail.status) ? (
+                    <>
+                      {(selectedDetail.status || 'OPEN').toUpperCase() === 'OPEN' ? (
+                        <TouchableOpacity
+                          style={[styles.detailActionBtn, { backgroundColor: PaperTheme.accentColor }]}
+                          onPress={() => openStartWorkModal(selectedDetail)}
+                        >
+                          <Ionicons name="play-outline" size={16} color="#FFFFFF" />
+                          <Text style={styles.detailActionBtnText}>Mulai Kerjakan</Text>
+                        </TouchableOpacity>
+                      ) : null}
                       <TouchableOpacity
-                        style={styles.editSecondaryButton}
-                        onPress={() => openEditModal(selectedDetail)}
-                        activeOpacity={0.8}
+                        style={[styles.detailActionBtn, { backgroundColor: PaperTheme.success }]}
+                        onPress={() => openSolveCmModal(selectedDetail)}
                       >
-                        <Ionicons name="create-outline" size={18} color="#0969DA" style={{ marginRight: 8 }} />
-                        <Text style={styles.editSecondaryButtonText}>EDIT RINCIAN LOG BOOK</Text>
+                        <Ionicons name="checkmark-done-outline" size={16} color="#FFFFFF" />
+                        <Text style={styles.detailActionBtnText}>Selesaikan</Text>
                       </TouchableOpacity>
-                    </View>
-                  ) : (
+                    </>
+                  ) : null}
+
+                  {selectedDetail.maintenanceType === 'CORRECTIVE' &&
+                  isItemClosed(selectedDetail.status) ? (
                     <TouchableOpacity
-                      style={styles.reopenSecondaryButton}
-                      onPress={() => handleReopenLogBook(selectedDetail)}
-                      activeOpacity={0.8}
+                      style={[styles.detailActionBtn, { backgroundColor: PaperTheme.warning }]}
+                      onPress={() => handleReopenTicket(selectedDetail)}
                     >
-                      <Ionicons name="refresh-outline" size={16} color="#656D76" style={{ marginRight: 6 }} />
-                      <Text style={styles.reopenSecondaryButtonText}>BUKA KEMBALI TRANSAKSI (RE-OPEN)</Text>
+                      <Ionicons name="refresh-outline" size={16} color="#FFFFFF" />
+                      <Text style={styles.detailActionBtnText}>Buka Kembali</Text>
                     </TouchableOpacity>
-                  )}
+                  ) : null}
 
                   <TouchableOpacity
-                    style={styles.closeDetailButton}
-                    onPress={() => setIsDetailModalVisible(false)}
+                    style={[styles.detailActionBtn, { backgroundColor: PaperTheme.pillBg, borderWidth: 1, borderColor: PaperTheme.paperBorder }]}
+                    onPress={() => openEditLogModal(selectedDetail)}
                   >
-                    <Text style={styles.closeDetailButtonText}>TUTUP RINCIAN</Text>
+                    <Ionicons name="create-outline" size={16} color={PaperTheme.textPrimary} />
+                    <Text style={[styles.detailActionBtnText, { color: PaperTheme.textPrimary }]}>
+                      Edit
+                    </Text>
                   </TouchableOpacity>
-                </ScrollView>
-              );
-            })() : null}
+                </View>
+              </>
+            )}
           </View>
         </View>
       </Modal>
 
-      {/* ========================================================================= */}
-      {/* 2. MODAL FORM TAMBAH LOG BOOK BARU                                        */}
-      {/* ========================================================================= */}
+      {/* MODAL 5: START WORK (IN_PROGRESS) FOR CM */}
       <Modal
-        visible={isFormModalVisible}
+        visible={isStartWorkVisible}
         animationType="slide"
-        transparent={true}
-        onRequestClose={() => setIsFormModalVisible(false)}
+        transparent
+        onRequestClose={() => setIsStartWorkVisible(false)}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}
+          style={styles.modalBackdrop}
         >
-          <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 15, 30) }]}>
-            {/* Header Modal Form */}
+          <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitle}>
-                  {editingRowId ? 'Edit Catatan Log Book' : 'Catat Log Book Baru'}
-                </Text>
-                <Text style={styles.modalSubtitle}>
-                  {editingRowId
-                    ? `Perbarui data transaksi ${editingNoTransaksi || '#' + editingRowId}`
-                    : 'Entri pemeriksaan atau pemeliharaan aset'}
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={styles.modalCloseButton}
-                onPress={() => setIsFormModalVisible(false)}
-              >
-                <Ionicons name="close" size={22} color="#1F2328" />
+              <Text style={styles.modalTitle}>Mulai Kerjakan Tiket</Text>
+              <TouchableOpacity onPress={() => setIsStartWorkVisible(false)}>
+                <Ionicons name="close" size={22} color={PaperTheme.textPrimary} />
               </TouchableOpacity>
             </View>
-
-            <ScrollView style={styles.modalFormScroll} showsVerticalScrollIndicator={false}>
-              {/* Info Ringkasan Aset (Read-only) */}
-              <View style={styles.summaryBox}>
-                <Text style={styles.summaryLabel}>Aset Terkait:</Text>
-                <Text style={styles.summaryAssetId}>{assetId || (headers[0]?.assetId ?? '-')}</Text>
-                {(descs || headers[0]?.descs) ? (
-                  <Text style={styles.summaryDescs}>{descs || headers[0]?.descs}</Text>
-                ) : null}
-              </View>
-
-              {/* Input PIC (Petugas) */}
-              <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>Petugas Pemeriksa (PIC)</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Contoh: GUNAWAN / Tim IT"
-                  placeholderTextColor="#8C959F"
-                  value={formPic}
-                  onChangeText={setFormPic}
-                />
-              </View>
-
-              {/* Input Hasil Pemeriksaan */}
-              <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>
-                  Hasil Pemeriksaan <Text style={{ color: '#0969DA' }}>*</Text>
-                </Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Contoh: Sudah ok! / Berfungsi baik"
-                  placeholderTextColor="#8C959F"
-                  value={formHasilPemeriksaan}
-                  onChangeText={setFormHasilPemeriksaan}
-                />
-              </View>
-
-              {/* Input Next Maintenance (TDateEdit Mobile Style) */}
-              <View style={styles.formGroup}>
-                <View style={styles.labelRow}>
-                  <Text style={styles.inputLabel}>Next Maintenance</Text>
-                  {formNextMaintenance ? (
-                    <TouchableOpacity onPress={() => setFormNextMaintenance('')}>
-                      <Text style={styles.clearDateText}>Hapus</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-
-                {/* Komponen Input Kalender Mirip TDateEdit Lazarus */}
-                <TouchableOpacity
-                  style={styles.dateEditContainer}
-                  activeOpacity={0.7}
-                  onPress={() => {
-                    if (formNextMaintenance) {
-                      const parts = formNextMaintenance.split(/[\/\-]/);
-                      if (parts.length === 3) {
-                        const parsed = new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(parts[0], 10));
-                        if (!isNaN(parsed.getTime())) setPickerDate(parsed);
-                      }
-                    } else {
-                      setPickerDate(new Date());
-                    }
-                    setShowDatePicker(true);
-                  }}
-                >
-                  <View style={styles.dateEditLeft}>
-                    <Ionicons name="calendar" size={20} color="#0969DA" />
-                    <Text style={formNextMaintenance ? styles.dateEditText : styles.dateEditPlaceholder}>
-                      {formNextMaintenance || 'Pilih tanggal perawatan...'}
-                    </Text>
-                  </View>
-                  <View style={styles.dateEditActionBadge}>
-                    <Text style={styles.dateEditActionText}>Pilih</Text>
-                    <Ionicons name="chevron-forward" size={12} color="#0969DA" />
-                  </View>
-                </TouchableOpacity>
-
-                {/* Shortcut Presets Cepat untuk Teknisi (+1 Bln, +3 Bln, +6 Bln, +1 Thn) */}
-                <View style={styles.presetContainer}>
-                  <Text style={styles.presetLabel}>Shortcut:</Text>
-                  <TouchableOpacity style={styles.presetChip} onPress={() => applyDatePreset(1)}>
-                    <Text style={styles.presetChipText}>+1 Bln</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.presetChip} onPress={() => applyDatePreset(3)}>
-                    <Text style={styles.presetChipText}>+3 Bln</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.presetChip} onPress={() => applyDatePreset(6)}>
-                    <Text style={styles.presetChipText}>+6 Bln</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.presetChip} onPress={() => applyDatePreset(12)}>
-                    <Text style={styles.presetChipText}>+1 Thn</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {showDatePicker && (
-                  <DateTimePicker
-                    value={pickerDate}
-                    mode="date"
-                    display="default"
-                    onChange={handleDateChange}
-                  />
-                )}
-              </View>
-
-              {/* Input Jadwal Perawatan */}
-              <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>Jadwal Perawatan</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Contoh: 1 Bulan Sekali / Rutin"
-                  placeholderTextColor="#8C959F"
-                  value={formJadwalPerawatan}
-                  onChangeText={setFormJadwalPerawatan}
-                />
-              </View>
-
-              {/* Input Log Masalah */}
-              <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>Log Masalah</Text>
-                <TextInput
-                  style={[styles.input, styles.textArea]}
-                  placeholder="Tuliskan kendala / masalah yang ditemukan..."
-                  placeholderTextColor="#8C959F"
-                  value={formLogMasalah}
-                  onChangeText={setFormLogMasalah}
-                  multiline
-                  numberOfLines={3}
-                />
-              </View>
-
-              {/* Input Catatan Teknis */}
-              <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>Catatan Teknis</Text>
-                <TextInput
-                  style={[styles.input, styles.textArea]}
-                  placeholder="Tuliskan tindakan / catatan perbaikan teknis..."
-                  placeholderTextColor="#8C959F"
-                  value={formCatatanTeknis}
-                  onChangeText={setFormCatatanTeknis}
-                  multiline
-                  numberOfLines={3}
-                />
-              </View>
-
-              {/* Input Perijinan / Sertifikasi */}
-              <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>Perijinan / Sertifikasi</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Contoh: Sertifikasi Laik Pakai / Lengkap"
-                  placeholderTextColor="#8C959F"
-                  value={formPerijinanSertifikasi}
-                  onChangeText={setFormPerijinanSertifikasi}
-                />
-              </View>
-
-              {/* Tombol Simpan */}
-              <TouchableOpacity
-                style={styles.saveButton}
-                onPress={handleSaveLogBook}
-                disabled={isSaving}
-                activeOpacity={0.8}
-              >
-                {isSaving ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <ActivityIndicator color="#FFFFFF" style={{ marginRight: 8 }} />
-                    <Text style={styles.saveButtonText}>MENYIMPAN...</Text>
-                  </View>
-                ) : (
-                  <Text style={styles.saveButtonText}>
-                    {editingRowId ? 'SIMPAN PERUBAHAN LOG BOOK' : 'SIMPAN TRANSAKSI LOG BOOK'}
-                  </Text>
-                )}
-              </TouchableOpacity>
-
-              {/* Tombol Batal */}
-              <TouchableOpacity
-                style={styles.cancelButton}
-                onPress={() => setIsFormModalVisible(false)}
-                disabled={isSaving}
-              >
-                <Text style={styles.cancelButtonText}>BATAL</Text>
-              </TouchableOpacity>
+            <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+              <PicPicker
+                label="Assign / Konfirmasi PIC Teknisi"
+                value={startWorkPic}
+                users={activeUsers}
+                onChange={setStartWorkPic}
+              />
+              <Text style={styles.inputLabel}>Catatan Awal Pengerjaan</Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                multiline
+                placeholder="Rencana perbaikan atau diagnosa awal..."
+                value={startWorkCatatan}
+                onChangeText={setStartWorkCatatan}
+              />
             </ScrollView>
+            <View style={styles.modalFooter}>
+              <TouchableOpacity style={styles.cancelBtn} onPress={() => setIsStartWorkVisible(false)}>
+                <Text style={styles.cancelBtnText}>Batal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.submitBtn}
+                onPress={handleStartWork}
+                disabled={isStartingWork}
+              >
+                {isStartingWork ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.submitBtnText}>Mulai (IN PROGRESS)</Text>
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* ========================================================================= */}
-      {/* 3. MODAL SELESAIKAN PEMELIHARAAN (SOLVE / CLOSE LOG BOOK)                 */}
-      {/* ========================================================================= */}
+      {/* MODAL 6: SOLVE CORRECTIVE TICKET (CLOSED) */}
       <Modal
-        visible={isSolveModalVisible}
+        visible={isSolveCmVisible}
         animationType="slide"
-        transparent={true}
-        onRequestClose={() => setIsSolveModalVisible(false)}
+        transparent
+        onRequestClose={() => setIsSolveCmVisible(false)}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}
+          style={styles.modalBackdrop}
         >
-          <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 15, 30) }]}>
-            {/* Header Modal Solve */}
+          <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitle}>Selesaikan Pemeliharaan</Text>
-                <Text style={styles.modalSubtitle}>Tandai servis/perbaikan selesai (Closed)</Text>
-              </View>
-              <TouchableOpacity
-                style={styles.modalCloseButton}
-                onPress={() => setIsSolveModalVisible(false)}
-              >
-                <Ionicons name="close" size={22} color="#1F2328" />
+              <Text style={styles.modalTitle}>Selesaikan Perbaikan (CLOSED)</Text>
+              <TouchableOpacity onPress={() => setIsSolveCmVisible(false)}>
+                <Ionicons name="close" size={22} color={PaperTheme.textPrimary} />
               </TouchableOpacity>
             </View>
-
-            <ScrollView style={styles.modalFormScroll} showsVerticalScrollIndicator={false}>
-              {/* Info Target Transaksi */}
-              {selectedDetail && (
-                <View style={styles.solveTargetCard}>
-                  <View style={styles.solveTargetRow}>
-                    <Ionicons name="construct-outline" size={18} color="#0969DA" />
-                    <Text style={styles.solveTargetTitle}>
-                      {selectedDetail.noTransaksi || '#' + selectedDetail.rowId}
-                    </Text>
-                  </View>
-                  <Text style={styles.solveTargetSubtitle}>
-                    {selectedDetail.assetId} {selectedDetail.descs ? `• ${selectedDetail.descs}` : ''}
-                  </Text>
-                  {selectedDetail.logMasalah && selectedDetail.logMasalah !== '-' ? (
-                    <View style={styles.solveIssueNote}>
-                      <Text style={styles.solveIssueLabel}>Kendala Terlaporkan:</Text>
-                      <Text style={styles.solveIssueVal}>{selectedDetail.logMasalah}</Text>
-                    </View>
-                  ) : null}
-                </View>
-              )}
-
-              {/* Form Input: Hasil Pemeriksaan / Tindakan Perbaikan */}
-              <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>
-                  Tindakan Perbaikan / Hasil Akhir <Text style={styles.requiredStar}>*</Text>
-                </Text>
-                <TextInput
-                  style={[styles.input, styles.textArea]}
-                  placeholder="Contoh: Penggantian part selesai, perangkat sudah ditest dan berfungsi normal..."
-                  placeholderTextColor="#8C959F"
-                  value={solveHasilPemeriksaan}
-                  onChangeText={setSolveHasilPemeriksaan}
-                  multiline
-                  numberOfLines={3}
-                />
-              </View>
-
-              {/* Form Input: Catatan Teknis (Opsional) */}
-              <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>Catatan Teknis Tambahan (Opsional)</Text>
-                <TextInput
-                  style={[styles.input, styles.textArea]}
-                  placeholder="Contoh: No seri spare part, vendor, no surat jalan..."
-                  placeholderTextColor="#8C959F"
-                  value={solveCatatanTeknis}
-                  onChangeText={setSolveCatatanTeknis}
-                  multiline
-                  numberOfLines={2}
-                />
-              </View>
-
-              {/* Form Input: Teknisi / PIC */}
-              <View style={styles.formGroup}>
-                <Text style={styles.inputLabel}>Teknisi / PIC yang Menyelesaikan</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Nama teknisi / staf..."
-                  placeholderTextColor="#8C959F"
-                  value={solvePic}
-                  onChangeText={setSolvePic}
-                />
-              </View>
-
-              {/* Jadwalkan Perawatan Berikutnya? */}
-              <View style={styles.solveScheduleCard}>
-                <TouchableOpacity
-                  style={styles.solveScheduleToggle}
-                  onPress={() => setSolveNeedNextSchedule(!solveNeedNextSchedule)}
-                  activeOpacity={0.7}
-                >
-                  <Ionicons
-                    name={solveNeedNextSchedule ? 'checkbox' : 'square-outline'}
-                    size={22}
-                    color={solveNeedNextSchedule ? '#0969DA' : '#656D76'}
-                  />
-                  <View style={{ flex: 1, marginLeft: 10 }}>
-                    <Text style={styles.solveScheduleToggleTitle}>Jadwalkan Perawatan Berkala Berikutnya?</Text>
-                    <Text style={styles.solveScheduleToggleSub}>
-                      {solveNeedNextSchedule
-                        ? 'Tentukan tanggal jatuh tempo servis berikutnya'
-                        : 'Kosongkan jika servis perbaikan ini sudah tuntas (tidak ada jadwal berulang)'}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-
-                {solveNeedNextSchedule && (
-                  <View style={{ marginTop: 12 }}>
-                    <View style={styles.labelRow}>
-                      <Text style={styles.inputLabel}>Tanggal Perawatan Berikutnya (Next Maintenance)</Text>
-                      {solveNextMaintenance ? (
-                        <TouchableOpacity onPress={() => setSolveNextMaintenance('')}>
-                          <Text style={styles.clearDateText}>Hapus</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-
-                    <TouchableOpacity
-                      style={styles.dateEditContainer}
-                      activeOpacity={0.7}
-                      onPress={() => {
-                        if (solveNextMaintenance) {
-                          const parts = solveNextMaintenance.split('-');
-                          if (parts.length === 3) {
-                            const parsed = new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(parts[0], 10));
-                            if (!isNaN(parsed.getTime())) setSolvePickerDate(parsed);
-                          }
-                        } else {
-                          setSolvePickerDate(new Date());
-                        }
-                        setShowSolveDatePicker(true);
-                      }}
-                    >
-                      <View style={styles.dateEditLeft}>
-                        <Ionicons name="calendar" size={20} color="#0969DA" />
-                        <Text style={solveNextMaintenance ? styles.dateEditText : styles.dateEditPlaceholder}>
-                          {solveNextMaintenance || 'Pilih tanggal berikutnya...'}
-                        </Text>
-                      </View>
-                      <View style={styles.dateEditActionBadge}>
-                        <Text style={styles.dateEditActionText}>Pilih</Text>
-                        <Ionicons name="chevron-forward" size={12} color="#0969DA" />
-                      </View>
-                    </TouchableOpacity>
-
-                    {/* Presets Cepat */}
-                    <View style={styles.presetContainer}>
-                      <Text style={styles.presetLabel}>Shortcut:</Text>
-                      <TouchableOpacity style={styles.presetChip} onPress={() => applySolveDatePreset(1)}>
-                        <Text style={styles.presetChipText}>+1 Bln</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity style={styles.presetChip} onPress={() => applySolveDatePreset(3)}>
-                        <Text style={styles.presetChipText}>+3 Bln</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity style={styles.presetChip} onPress={() => applySolveDatePreset(6)}>
-                        <Text style={styles.presetChipText}>+6 Bln</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity style={styles.presetChip} onPress={() => applySolveDatePreset(12)}>
-                        <Text style={styles.presetChipText}>+1 Thn</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                )}
-              </View>
-
-              {/* Opsi Tutup Sekaligus Transaksi Duplikat / Terbuka Lainnya */}
-              {relatedOpenHeaders.length > 0 && (
-                <View style={styles.solveRelatedCard}>
-                  <TouchableOpacity
-                    style={styles.solveScheduleToggle}
-                    onPress={() => setSolveCloseRelated(!solveCloseRelated)}
-                    activeOpacity={0.7}
-                  >
-                    <Ionicons
-                      name={solveCloseRelated ? 'checkbox' : 'square-outline'}
-                      size={22}
-                      color={solveCloseRelated ? '#1A7F37' : '#656D76'}
-                    />
-                    <View style={{ flex: 1, marginLeft: 10 }}>
-                      <Text style={styles.solveRelatedTitle}>
-                        Tutup Sekaligus {relatedOpenHeaders.length} Transaksi Terbuka Lainnya
-                      </Text>
-                      <Text style={styles.solveRelatedSub}>
-                        Aset ini memiliki transaksi terbuka lain ({relatedOpenHeaders.map(r => r.noTransaksi || '#' + r.rowId).join(', ')}). Tutup semuanya agar peringatan di Beranda bersih.
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              {/* Tombol Konfirmasi Selesai */}
+            <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+              <PicPicker
+                label="PIC Teknisi Penyelesaian"
+                value={solvePic}
+                users={activeUsers}
+                onChange={setSolvePic}
+              />
+              <Text style={styles.inputLabel}>Hasil Perbaikan *</Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                multiline
+                placeholder="Jelaskan hasil perbaikan dan kondisi akhir aset..."
+                value={solveHasil}
+                onChangeText={setSolveHasil}
+              />
+              <Text style={styles.inputLabel}>Catatan Teknis / Sparepart</Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                multiline
+                placeholder="Komponen yang diganti, rekomendasi lanjutan..."
+                value={solveCatatan}
+                onChangeText={setSolveCatatan}
+              />
+            </ScrollView>
+            <View style={styles.modalFooter}>
+              <TouchableOpacity style={styles.cancelBtn} onPress={() => setIsSolveCmVisible(false)}>
+                <Text style={styles.cancelBtnText}>Batal</Text>
+              </TouchableOpacity>
               <TouchableOpacity
-                style={styles.solveConfirmButton}
-                onPress={handleSolveLogBook}
+                style={[styles.submitBtn, { backgroundColor: PaperTheme.success }]}
+                onPress={handleSolveCm}
                 disabled={isSubmittingSolve}
-                activeOpacity={0.8}
               >
                 {isSubmittingSolve ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <ActivityIndicator color="#FFFFFF" style={{ marginRight: 8 }} />
-                    <Text style={styles.solveConfirmButtonText}>MENYIMPAN STATUS...</Text>
-                  </View>
+                  <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <Ionicons name="checkmark-done" size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
-                    <Text style={styles.solveConfirmButtonText}>TANDAI SELESAI (CLOSED)</Text>
-                  </View>
+                  <Text style={styles.submitBtnText}>Tutup Tiket (CLOSED)</Text>
                 )}
               </TouchableOpacity>
-
-              {/* Tombol Batal */}
-              <TouchableOpacity
-                style={styles.cancelButton}
-                onPress={() => setIsSolveModalVisible(false)}
-                disabled={isSubmittingSolve}
-              >
-                <Text style={styles.cancelButtonText}>BATAL</Text>
-              </TouchableOpacity>
-            </ScrollView>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
+    </View>
+  );
+}
 
-      {showSolveDatePicker && (
-        <DateTimePicker
-          value={solvePickerDate}
-          mode="date"
-          display="default"
-          onChange={handleSolveDateChange}
-        />
-      )}
+function DetailField({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.detailField}>
+      <Text style={styles.detailFieldLabel}>{label}</Text>
+      <Text style={styles.detailFieldValue}>{value}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F4F6F8' },
+  screen: {
+    flex: 1,
+    backgroundColor: PaperTheme.screenBg,
+  },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 15,
-    paddingTop: Platform.OS === 'ios' ? 45 : 20,
-    paddingBottom: 15,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: PaperTheme.topBarBg,
+    paddingHorizontal: 14,
+    paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E1E4E8',
-  },
-  backIconButton: {
-    width: 40,
-    height: 40,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: 8,
-    backgroundColor: '#F6F8FA',
-    borderWidth: 1,
-    borderColor: '#D0D7DE',
-  },
-  titleContainer: { alignItems: 'center' },
-  screenTitle: { color: '#1F2328', fontSize: 18, fontWeight: 'bold' },
-  screenSubtitle: { color: '#656D76', fontSize: 12, marginTop: 2 },
-  actionBanner: {
-    paddingHorizontal: 15,
-    paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E1E4E8',
-  },
-  addLogButton: {
-    backgroundColor: '#0969DA',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-    borderRadius: 8,
-  },
-  addLogButtonText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: 'bold',
-  },
-  container: { flex: 1, backgroundColor: '#F4F6F8' },
-  scrollContent: { padding: 15, paddingBottom: 40 },
-  centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F4F6F8' },
-  loadingText: { color: '#656D76', marginTop: 12, fontSize: 14 },
-  sectionHeaderTitle: {
-    color: '#656D76',
-    fontSize: 12,
-    fontWeight: 'bold',
-    letterSpacing: 1,
-    marginBottom: 12,
-  },
-
-  // Kartu Header Transaksi
-  headerCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: '#E1E4E8',
-    borderLeftWidth: 4,
-    borderLeftColor: '#0969DA',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  assetInfoBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F1F8FF',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    marginBottom: 8,
-  },
-  assetInfoText: {
-    color: '#0969DA',
-    fontSize: 12,
-    flex: 1,
-  },
-  assetInfoBold: {
-    fontWeight: 'bold',
-  },
-  headerCardTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  noTransBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#EBF3FB',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 4,
-  },
-  noTransText: {
-    color: '#0969DA',
-    fontSize: 12,
-    fontWeight: 'bold',
-  },
-  dateBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  dateText: { color: '#656D76', fontSize: 12 },
-  headerCardMiddle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginVertical: 4,
-  },
-  headerHasilText: {
-    color: '#1F2328',
-    fontSize: 15,
-    fontWeight: '600',
-    flex: 1,
-  },
-  headerCardBottom: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: '#E1E4E8',
-  },
-  metaRow: { flexDirection: 'row', alignItems: 'center' },
-  metaItem: { flexDirection: 'row', alignItems: 'center' },
-  metaText: { color: '#656D76', fontSize: 12 },
-  actionHint: { flexDirection: 'row', alignItems: 'center' },
-  actionHintText: { color: '#0969DA', fontSize: 12, fontWeight: '600', marginRight: 2 },
-
-  // Empty State
-  emptyContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 60,
-    paddingHorizontal: 20,
-  },
-  emptyTitle: { color: '#1F2328', fontSize: 18, fontWeight: 'bold', marginTop: 16 },
-  emptySubtitle: {
-    color: '#656D76',
-    fontSize: 13,
-    textAlign: 'center',
-    marginTop: 8,
-    lineHeight: 18,
+    borderBottomColor: PaperTheme.borderColor,
   },
   backButton: {
-    backgroundColor: '#F6F8FA',
-    padding: 15,
-    borderRadius: 8,
+    width: 40,
+    height: 40,
     alignItems: 'center',
-    marginTop: 15,
-    borderWidth: 1,
-    borderColor: '#D0D7DE',
-  },
-  backButtonText: { color: '#1F2328', fontSize: 14, fontWeight: 'bold' },
-
-  // Modal Styles
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: '90%',
-    paddingBottom: 30,
-    borderTopWidth: 1,
-    borderTopColor: '#E1E4E8',
-  },
-  detailModalContent: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: '85%',
-    paddingBottom: 30,
-    borderTopWidth: 1,
-    borderTopColor: '#E1E4E8',
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 20,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E1E4E8',
-  },
-  modalTitle: { color: '#1F2328', fontSize: 18, fontWeight: 'bold' },
-  modalSubtitle: { color: '#656D76', fontSize: 12, marginTop: 2 },
-  modalCloseButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#F1F3F5',
     justifyContent: 'center',
+  },
+  titleContainer: {
+    flex: 1,
     alignItems: 'center',
   },
-  modalFormScroll: { padding: 20 },
-
-  // Detail Modal Elements
-  detailMetaCard: {
-    backgroundColor: '#F6F8FA',
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: '#E1E4E8',
+  screenTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: PaperTheme.textPrimary,
   },
-  detailRow: {
+  screenSubtitle: {
+    fontSize: 12,
+    color: PaperTheme.textSecondary,
+    marginTop: 2,
+  },
+  actionRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 5,
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 12,
   },
-  detailLabel: { color: '#656D76', fontSize: 13 },
-  detailVal: { color: '#1F2328', fontSize: 13, fontWeight: '500' },
-  detailValHighlight: { color: '#0969DA', fontSize: 13, fontWeight: 'bold' },
-  descSection: {
-    backgroundColor: '#F6F8FA',
-    padding: 12,
-    borderRadius: 8,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: '#E1E4E8',
-  },
-  descText: { color: '#1F2328', fontSize: 13, lineHeight: 18 },
-  section: {
-    marginBottom: 14,
-    backgroundColor: '#F6F8FA',
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#E1E4E8',
-  },
-  sectionLabel: {
-    color: '#0969DA',
-    fontSize: 11,
-    fontWeight: 'bold',
-    letterSpacing: 0.5,
-    marginBottom: 8,
-  },
-  statusBox: {
+  pmActionBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#E6F6EC',
-    padding: 10,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#BFE7CA',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: PaperTheme.accentColor,
+    borderRadius: 10,
+    paddingVertical: 11,
   },
-  statusText: { color: '#1A7F37', fontSize: 14, fontWeight: '500' },
-  rowInfo: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E1E4E8',
-  },
-  fieldLabel: { color: '#656D76', fontSize: 13 },
-  fieldValue: { color: '#1F2328', fontSize: 13 },
-  infoBlock: { marginTop: 6, marginBottom: 4 },
-  subFieldLabel: { color: '#656D76', fontSize: 12, marginBottom: 2 },
-  subFieldValue: { color: '#1F2328', fontSize: 13, lineHeight: 18 },
-  closeDetailButton: {
-    backgroundColor: '#F6F8FA',
-    padding: 14,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 10,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: '#D0D7DE',
-  },
-  closeDetailButtonText: { color: '#1F2328', fontSize: 14, fontWeight: 'bold' },
-
-  // Form Elements
-  summaryBox: {
-    backgroundColor: '#F6F8FA',
-    padding: 12,
-    borderRadius: 8,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#E1E4E8',
-    borderLeftWidth: 4,
-    borderLeftColor: '#0969DA',
-  },
-  summaryLabel: { color: '#656D76', fontSize: 11, fontWeight: 'bold', textTransform: 'uppercase' },
-  summaryAssetId: { color: '#0969DA', fontSize: 15, fontWeight: 'bold', marginTop: 2 },
-  summaryDescs: { color: '#57606A', fontSize: 12, marginTop: 4, lineHeight: 16 },
-  formGroup: { marginBottom: 14 },
-  inputLabel: { color: '#57606A', fontSize: 13, fontWeight: '600', marginBottom: 6 },
-  input: {
-    backgroundColor: '#F8FAFC',
-    color: '#1F2328',
-    borderWidth: 1,
-    borderColor: '#D0D7DE',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-  },
-  textArea: { minHeight: 70, textAlignVertical: 'top' },
-  saveButton: {
-    backgroundColor: '#0969DA',
-    padding: 15,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 10,
-  },
-  saveButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: 'bold' },
-  cancelButton: {
-    backgroundColor: '#F6F8FA',
-    padding: 14,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 10,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: '#D0D7DE',
-  },
-  cancelButtonText: { color: '#57606A', fontSize: 14, fontWeight: '600' },
-  filterChipsRow: {
+  cmActionBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 14,
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: PaperTheme.danger,
+    borderRadius: 10,
+    paddingVertical: 11,
+  },
+  actionBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  tabsRow: {
+    flexDirection: 'row',
     gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+  },
+  tabPill: {
+    flex: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    backgroundColor: PaperTheme.cardBg,
+    borderWidth: 1,
+    borderColor: PaperTheme.borderColor,
+    alignItems: 'center',
+  },
+  tabPillActive: {
+    backgroundColor: PaperTheme.accentColor,
+    borderColor: PaperTheme.accentColor,
+  },
+  tabText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: PaperTheme.textSecondary,
+  },
+  tabTextActive: {
+    color: '#FFFFFF',
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
   },
   filterChip: {
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 20,
-    backgroundColor: '#F6F8FA',
+    borderRadius: 16,
+    backgroundColor: PaperTheme.pillBg,
     borderWidth: 1,
-    borderColor: '#D0D7DE',
+    borderColor: PaperTheme.borderColor,
   },
   filterChipActive: {
-    backgroundColor: '#0969DA',
-    borderColor: '#0969DA',
+    backgroundColor: PaperTheme.textPrimary,
+    borderColor: PaperTheme.textPrimary,
   },
-  filterChipActiveDanger: {
-    backgroundColor: '#CF222E',
-    borderColor: '#CF222E',
+  filterChipDanger: {
+    backgroundColor: PaperTheme.danger,
+    borderColor: PaperTheme.danger,
   },
-  filterChipOutlineDanger: {
-    borderColor: '#FF8182',
-    backgroundColor: '#FFEBE9',
-  },
-  filterChipActiveWarning: {
-    backgroundColor: '#9A6700',
-    borderColor: '#9A6700',
-  },
-  filterChipOutlineWarning: {
-    borderColor: '#D4A72C',
-    backgroundColor: '#FFF8C5',
+  filterChipWarning: {
+    backgroundColor: PaperTheme.warning,
+    borderColor: PaperTheme.warning,
   },
   filterChipText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#57606A',
+    color: PaperTheme.textSecondary,
   },
   filterChipTextActive: {
     color: '#FFFFFF',
   },
-  filterChipTextActiveDanger: {
-    color: '#FFFFFF',
-  },
-  filterChipTextActiveWarning: {
-    color: '#FFFFFF',
-  },
-  emptyFilterBox: {
-    padding: 24,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#E1E4E8',
+  centerContainer: {
+    flex: 1,
     alignItems: 'center',
-    marginVertical: 12,
+    justifyContent: 'center',
+    padding: 32,
   },
-  emptyFilterText: {
+  loadingText: {
+    marginTop: 10,
     fontSize: 13,
-    color: '#656D76',
+    color: PaperTheme.textSecondary,
   },
-  headerCardOverdue: {
-    borderLeftWidth: 4,
-    borderLeftColor: '#CF222E',
+  scrollView: {
+    flex: 1,
   },
-  headerCardToday: {
-    borderLeftWidth: 4,
-    borderLeftColor: '#D97706',
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 4,
   },
-  dueBadgePill: {
+  sectionBlock: {
+    marginBottom: 18,
+  },
+  sectionHeader: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: PaperTheme.textMuted,
+    letterSpacing: 0.7,
+    marginBottom: 8,
+  },
+  emptyCard: {
+    backgroundColor: PaperTheme.cardBg,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: PaperTheme.borderColor,
+    padding: 24,
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyCardTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: PaperTheme.textPrimary,
+  },
+  emptyCardSub: {
+    fontSize: 12,
+    color: PaperTheme.textSecondary,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  card: {
+    backgroundColor: PaperTheme.cardBg,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: PaperTheme.borderColor,
+    padding: 14,
+    marginBottom: 10,
+  },
+  cardTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F6F8FA',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+    gap: 8,
+  },
+  badgesLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  typePillPm: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: PaperTheme.accentLight,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
-    marginLeft: 8,
   },
-  dueBadgePillDanger: {
-    backgroundColor: '#FFEBE9',
-  },
-  dueBadgePillWarning: {
-    backgroundColor: '#FFF8C5',
-  },
-  dueBadgePillText: {
+  typePillPmText: {
     fontSize: 11,
-    fontWeight: '600',
-    color: '#656D76',
-  },
-  dueBadgePillTextDanger: {
-    color: '#CF222E',
     fontWeight: '700',
+    color: PaperTheme.accentColor,
   },
-  dueBadgePillTextWarning: {
-    color: '#9A6700',
-    fontWeight: '700',
-  },
-  labelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  clearDateText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#CF222E',
-  },
-  dateEditContainer: {
+  typePillCm: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    borderWidth: 1,
-    borderColor: '#D0D7DE',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    backgroundColor: '#F6F8FA',
-  },
-  dateEditLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  dateEditText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#1F2328',
-  },
-  dateEditPlaceholder: {
-    fontSize: 14,
-    color: '#8C959F',
-  },
-  dateEditActionBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    backgroundColor: '#DDF4FF',
+    gap: 4,
+    backgroundColor: PaperTheme.dangerLight,
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 3,
     borderRadius: 6,
   },
-  dateEditActionText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#0969DA',
-  },
-  presetContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 8,
-    gap: 6,
-    flexWrap: 'wrap',
-  },
-  presetLabel: {
+  typePillCmText: {
     fontSize: 11,
-    color: '#656D76',
-    fontWeight: '500',
-    marginRight: 2,
+    fontWeight: '700',
+    color: PaperTheme.danger,
   },
-  presetChip: {
-    backgroundColor: '#EAEEF2',
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+  badge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#D0D7DE',
   },
-  presetChipText: {
+  badgeText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#0969DA',
   },
-  headerCardClosed: {
-    borderLeftWidth: 4,
-    borderLeftColor: '#1A7F37',
-    opacity: 0.9,
-  },
-  dueBadgePillSuccess: {
-    backgroundColor: '#DCFFE4',
-  },
-  dueBadgePillTextSuccess: {
-    color: '#1A7F37',
+  cardTitle: {
+    fontSize: 15,
     fontWeight: '700',
-  },
-  statusBannerSuccess: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#DCFFE4',
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#4AC26B',
-    marginBottom: 16,
-  },
-  statusBannerTitleSuccess: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#1A7F37',
-    marginBottom: 2,
-  },
-  statusBannerDescSuccess: {
-    fontSize: 12,
-    color: '#24292F',
-    lineHeight: 16,
-  },
-  statusBannerDanger: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFEBE9',
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#FF8182',
-    marginBottom: 16,
-  },
-  statusBannerTitleDanger: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#CF222E',
-    marginBottom: 2,
-  },
-  statusBannerDescDanger: {
-    fontSize: 12,
-    color: '#24292F',
-    lineHeight: 16,
-  },
-  statusBannerWarning: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFF8C5',
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#D4A72C',
-    marginBottom: 16,
-  },
-  statusBannerTitleWarning: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#9A6700',
-    marginBottom: 2,
-  },
-  statusBannerDescWarning: {
-    fontSize: 12,
-    color: '#24292F',
-    lineHeight: 16,
-  },
-  detailActionButtonsContainer: {
-    marginTop: 18,
-    gap: 10,
-  },
-  solveMainButton: {
-    flexDirection: 'row',
-    backgroundColor: '#1A7F37',
-    borderRadius: 8,
-    paddingVertical: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#1A7F37',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  solveMainButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  editSecondaryButton: {
-    flexDirection: 'row',
-    backgroundColor: '#F0F6FC',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#D0D7DE',
-  },
-  editSecondaryButtonText: {
-    color: '#0969DA',
-    fontWeight: '600',
-    fontSize: 13,
-  },
-  reopenSecondaryButton: {
-    flexDirection: 'row',
-    backgroundColor: '#F6F8FA',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#D0D7DE',
-    marginTop: 16,
-  },
-  reopenSecondaryButtonText: {
-    color: '#57606A',
-    fontWeight: '600',
-    fontSize: 13,
-  },
-  solveTargetCard: {
-    backgroundColor: '#F6F8FA',
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#D0D7DE',
-    marginBottom: 14,
-  },
-  solveTargetRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    color: PaperTheme.textPrimary,
     marginBottom: 4,
   },
-  solveTargetTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#1F2328',
-  },
-  solveTargetSubtitle: {
+  cardAssetSub: {
     fontSize: 12,
-    color: '#656D76',
-  },
-  solveIssueNote: {
-    marginTop: 8,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#E1E4E8',
-  },
-  solveIssueLabel: {
-    fontSize: 11,
     fontWeight: '600',
-    color: '#CF222E',
-    marginBottom: 2,
+    color: PaperTheme.accentColor,
+    marginBottom: 6,
   },
-  solveIssueVal: {
-    fontSize: 12,
-    color: '#24292F',
-    fontStyle: 'italic',
+  cardBodyPreview: {
+    fontSize: 13,
+    color: PaperTheme.textSecondary,
+    lineHeight: 18,
+    marginBottom: 8,
   },
-  requiredStar: {
-    color: '#CF222E',
-    fontWeight: 'bold',
-  },
-  solveScheduleCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#D0D7DE',
-    padding: 12,
-    marginBottom: 14,
-  },
-  solveScheduleToggle: {
+  metaGrid: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginTop: 4,
   },
-  solveScheduleToggleTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#1F2328',
-  },
-  solveScheduleToggleSub: {
-    fontSize: 11,
-    color: '#656D76',
-    marginTop: 2,
-    lineHeight: 15,
-  },
-  solveRelatedCard: {
-    backgroundColor: '#F0FFF4',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#80E09B',
-    padding: 12,
-    marginBottom: 14,
-  },
-  solveRelatedTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#1A7F37',
-  },
-  solveRelatedSub: {
-    fontSize: 11,
-    color: '#24292F',
-    marginTop: 2,
-    lineHeight: 15,
-  },
-  solveConfirmButton: {
-    backgroundColor: '#1A7F37',
-    borderRadius: 8,
-    paddingVertical: 14,
+  metaItem: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 5,
+  },
+  metaText: {
+    fontSize: 12,
+    color: PaperTheme.textSecondary,
+    fontWeight: '500',
+  },
+  lastDoneText: {
+    fontSize: 11,
+    color: PaperTheme.textMuted,
     marginTop: 6,
   },
-  solveConfirmButtonText: {
+  cardActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: PaperTheme.borderLight,
+  },
+  completePmBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: PaperTheme.success,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  completePmBtnText: {
     color: '#FFFFFF',
+    fontSize: 12,
     fontWeight: '700',
+  },
+  secondaryCardBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: PaperTheme.pillBg,
+    borderWidth: 1,
+    borderColor: PaperTheme.borderColor,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  secondaryCardBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: PaperTheme.textPrimary,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    justifyContent: 'flex-end',
+  },
+  modalCard: {
+    backgroundColor: PaperTheme.cardBg,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    maxHeight: '88%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: PaperTheme.borderColor,
+  },
+  modalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: PaperTheme.textPrimary,
+  },
+  modalBody: {
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 18,
+  },
+  modalFooter: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderTopWidth: 1,
+    borderTopColor: PaperTheme.borderColor,
+  },
+  inputLabel: {
     fontSize: 13,
+    fontWeight: '600',
+    color: PaperTheme.textPrimary,
+    marginBottom: 6,
+  },
+  input: {
+    backgroundColor: PaperTheme.inputBg,
+    borderWidth: 1,
+    borderColor: PaperTheme.paperBorder,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: PaperTheme.textPrimary,
+    marginBottom: 14,
+  },
+  textArea: {
+    minHeight: 76,
+    textAlignVertical: 'top',
+  },
+  intervalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  unitChipsRow: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  unitChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: PaperTheme.pillBg,
+    borderWidth: 1,
+    borderColor: PaperTheme.borderColor,
+  },
+  unitChipActive: {
+    backgroundColor: PaperTheme.accentColor,
+    borderColor: PaperTheme.accentColor,
+  },
+  unitChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: PaperTheme.textSecondary,
+  },
+  unitChipTextActive: {
+    color: '#FFFFFF',
+  },
+  dateButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: PaperTheme.inputBg,
+    borderWidth: 1,
+    borderColor: PaperTheme.paperBorder,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    minHeight: 44,
+  },
+  dateButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: PaperTheme.textPrimary,
+  },
+  infoBanner: {
+    flexDirection: 'row',
+    gap: 8,
+    backgroundColor: PaperTheme.accentLight,
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 14,
+  },
+  infoBannerText: {
+    flex: 1,
+    fontSize: 12,
+    color: PaperTheme.accentColor,
+    lineHeight: 18,
+    fontWeight: '500',
+  },
+  priorityRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  prioChip: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: PaperTheme.pillBg,
+    borderWidth: 1,
+    borderColor: PaperTheme.borderColor,
+    alignItems: 'center',
+  },
+  prioChipActive: {
+    backgroundColor: PaperTheme.danger,
+    borderColor: PaperTheme.danger,
+  },
+  prioChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: PaperTheme.textSecondary,
+  },
+  prioChipTextActive: {
+    color: '#FFFFFF',
+  },
+  cancelBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 10,
+    backgroundColor: PaperTheme.pillBg,
+    borderWidth: 1,
+    borderColor: PaperTheme.paperBorder,
+    alignItems: 'center',
+  },
+  cancelBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: PaperTheme.textPrimary,
+  },
+  submitBtn: {
+    flex: 1.5,
+    paddingVertical: 12,
+    borderRadius: 10,
+    backgroundColor: PaperTheme.accentColor,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  submitBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  detailBadgesRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 14,
+  },
+  detailField: {
+    marginBottom: 12,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PaperTheme.borderColor,
+  },
+  detailFieldLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: PaperTheme.textMuted,
+    textTransform: 'uppercase',
+    marginBottom: 3,
+  },
+  detailFieldValue: {
+    fontSize: 14,
+    color: PaperTheme.textPrimary,
+    lineHeight: 20,
+  },
+  detailFooter: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderTopWidth: 1,
+    borderTopColor: PaperTheme.borderColor,
+  },
+  detailActionBtn: {
+    flex: 1,
+    minWidth: 100,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    borderRadius: 10,
+  },
+  detailActionBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

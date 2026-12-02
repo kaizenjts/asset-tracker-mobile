@@ -29,6 +29,11 @@ interface DashboardSummary {
   barcodePending: number;
   barcodeProgressPercentage: number;
   totalMaintenance: number;
+  activePmSchedules?: number;
+  duePmSchedules?: number;
+  openCorrectiveTickets?: number;
+  preventiveCount?: number;
+  correctiveCount?: number;
 }
 
 interface DashboardCategory {
@@ -234,6 +239,11 @@ export default function BerandaScreen() {
               barcodePending: Number(payload.summary.barcodePending) || 0,
               barcodeProgressPercentage: Number(payload.summary.barcodeProgressPercentage) || 0,
               totalMaintenance: Number(payload.summary.totalMaintenance) || 0,
+              activePmSchedules: Number(payload.summary.activePmSchedules) || 0,
+              duePmSchedules: Number(payload.summary.duePmSchedules) || 0,
+              openCorrectiveTickets: Number(payload.summary.openCorrectiveTickets) || 0,
+              preventiveCount: Number(payload.summary.preventiveCount) || 0,
+              correctiveCount: Number(payload.summary.correctiveCount) || 0,
             });
           }
 
@@ -347,18 +357,35 @@ export default function BerandaScreen() {
     fetchDashboardData(false);
   }, [fetchDashboardData]);
 
-  const urgentDues = useMemo(
+  const urgentPmDues = useMemo(
     () =>
       dueItems.filter(
-        d => (d.statusDue === 'OVERDUE' || d.statusDue === 'TODAY') && !isItemClosed(d.status)
+        d =>
+          d.itemType !== 'CM_TICKET' &&
+          (d.statusDue === 'OVERDUE' || d.statusDue === 'TODAY') &&
+          !isItemClosed(d.status)
       ),
     [dueItems]
   );
 
-  const upcomingDues = useMemo(
-    () => dueItems.filter(d => d.statusDue === 'UPCOMING_7D' && !isItemClosed(d.status)),
+  const upcomingPmDues = useMemo(
+    () =>
+      dueItems.filter(
+        d =>
+          d.itemType !== 'CM_TICKET' &&
+          d.statusDue === 'UPCOMING_7D' &&
+          !isItemClosed(d.status)
+      ),
     [dueItems]
   );
+
+  const openCmTickets = useMemo(
+    () => dueItems.filter(d => d.itemType === 'CM_TICKET' && !isItemClosed(d.status)),
+    [dueItems]
+  );
+
+  const urgentDues = urgentPmDues;
+  const upcomingDues = upcomingPmDues;
 
   const visibleTrends = useMemo(() => {
     if (trends.length === 0) return [];
@@ -380,14 +407,16 @@ export default function BerandaScreen() {
     summary.totalCostFormatted !== '0';
 
   const handleNotificationPress = () => {
-    if (urgentDues.length > 0) {
-      router.push({ pathname: '/log-book', params: { filter: 'urgent' } });
-    } else if (upcomingDues.length > 0) {
-      router.push({ pathname: '/log-book', params: { filter: 'upcoming' } });
+    if (urgentPmDues.length > 0) {
+      router.push({ pathname: '/log-book', params: { filter: 'urgent', tab: 'preventive' } });
+    } else if (openCmTickets.length > 0) {
+      router.push({ pathname: '/log-book', params: { tab: 'corrective' } });
+    } else if (upcomingPmDues.length > 0) {
+      router.push({ pathname: '/log-book', params: { filter: 'upcoming', tab: 'preventive' } });
     } else {
       Alert.alert(
         'Notifikasi',
-        'Semua jadwal pemeliharaan aman. Tidak ada aset yang jatuh tempo saat ini.'
+        'Semua jadwal pemeliharaan aman. Tidak ada jadwal PM jatuh tempo maupun tiket CM aktif saat ini.'
       );
     }
   };
@@ -455,13 +484,15 @@ export default function BerandaScreen() {
               size={21}
               color={PaperTheme.textPrimary}
             />
-            {urgentDues.length > 0 || upcomingDues.length > 0 ? (
+            {urgentPmDues.length > 0 || openCmTickets.length > 0 || upcomingPmDues.length > 0 ? (
               <View
                 style={[
                   styles.notificationDot,
                   {
                     backgroundColor:
-                      urgentDues.length > 0 ? PaperTheme.danger : PaperTheme.warning,
+                      urgentPmDues.length > 0 || openCmTickets.length > 0
+                        ? PaperTheme.danger
+                        : PaperTheme.warning,
                   },
                 ]}
               />
@@ -499,29 +530,30 @@ export default function BerandaScreen() {
         </View>
       ) : null}
 
-      {/* 3. Maintenance Alert Banner (Lapis 2 In-App Safety Net) */}
-      {urgentDues.length > 0 ? (
+      {/* 3. Maintenance Alert Banners (PM Jatuh Tempo & Tiket CM Aktif) */}
+      {urgentPmDues.length > 0 ? (
         <Pressable
           style={({ pressed }) => [
             styles.alertBanner,
             styles.alertBannerDanger,
             pressed && styles.cardPressed,
           ]}
-          onPress={() => router.push({ pathname: '/log-book', params: { filter: 'urgent' } })}
+          onPress={() =>
+            router.push({ pathname: '/log-book', params: { filter: 'urgent', tab: 'preventive' } })
+          }
           accessibilityRole="button"
-          accessibilityLabel={`${urgentDues.length} aset butuh perawatan segera. Ketuk untuk memeriksa.`}
+          accessibilityLabel={`${urgentPmDues.length} jadwal preventive jatuh tempo. Ketuk untuk memeriksa.`}
         >
           <View style={[styles.alertIconBox, styles.alertIconDanger]}>
             <Ionicons name="warning-outline" size={20} color={PaperTheme.danger} />
           </View>
           <View style={styles.alertContent}>
             <Text style={styles.alertTitleDanger} numberOfLines={1}>
-              {urgentDues.length} Aset Butuh Perawatan Segera
+              {urgentPmDues.length} Jadwal PM Jatuh Tempo
             </Text>
             <Text style={styles.alertSubtitleDanger} numberOfLines={1}>
-              {urgentDues[0]?.descs || 'Aset'}
-              {urgentDues.length > 1 ? ` (+${urgentDues.length - 1} lainnya)` : ''} jatuh tempo
-              servis
+              {urgentPmDues[0]?.descs || 'Aset'} — {urgentPmDues[0]?.title || 'PM'}
+              {urgentPmDues.length > 1 ? ` (+${urgentPmDues.length - 1} lainnya)` : ''}
             </Text>
           </View>
           <View style={styles.alertAction}>
@@ -529,26 +561,60 @@ export default function BerandaScreen() {
             <Ionicons name="chevron-forward" size={14} color={PaperTheme.danger} />
           </View>
         </Pressable>
-      ) : upcomingDues.length > 0 ? (
+      ) : null}
+
+      {openCmTickets.length > 0 ? (
         <Pressable
           style={({ pressed }) => [
             styles.alertBanner,
             styles.alertBannerWarning,
             pressed && styles.cardPressed,
           ]}
-          onPress={() => router.push({ pathname: '/log-book', params: { filter: 'upcoming' } })}
+          onPress={() => router.push({ pathname: '/log-book', params: { tab: 'corrective' } })}
           accessibilityRole="button"
-          accessibilityLabel={`${upcomingDues.length} aset terjadwal pekan ini. Ketuk untuk melihat.`}
+          accessibilityLabel={`${openCmTickets.length} tiket corrective aktif. Ketuk untuk menangani.`}
+        >
+          <View style={[styles.alertIconBox, styles.alertIconWarning]}>
+            <Ionicons name="construct-outline" size={20} color={PaperTheme.warning} />
+          </View>
+          <View style={styles.alertContent}>
+            <Text style={styles.alertTitleWarning} numberOfLines={1}>
+              {openCmTickets.length} Tiket Corrective Aktif
+            </Text>
+            <Text style={styles.alertSubtitleWarning} numberOfLines={1}>
+              {openCmTickets[0]?.descs || 'Aset'}: {openCmTickets[0]?.title || 'Laporan kerusakan'}
+              {openCmTickets.length > 1 ? ` (+${openCmTickets.length - 1} lainnya)` : ''}
+            </Text>
+          </View>
+          <View style={styles.alertAction}>
+            <Text style={styles.alertActionTextWarning}>Tangani</Text>
+            <Ionicons name="chevron-forward" size={14} color={PaperTheme.warning} />
+          </View>
+        </Pressable>
+      ) : null}
+
+      {urgentPmDues.length === 0 && upcomingPmDues.length > 0 ? (
+        <Pressable
+          style={({ pressed }) => [
+            styles.alertBanner,
+            styles.alertBannerWarning,
+            pressed && styles.cardPressed,
+          ]}
+          onPress={() =>
+            router.push({ pathname: '/log-book', params: { filter: 'upcoming', tab: 'preventive' } })
+          }
+          accessibilityRole="button"
+          accessibilityLabel={`${upcomingPmDues.length} jadwal PM dalam 7 hari ke depan. Ketuk untuk melihat.`}
         >
           <View style={[styles.alertIconBox, styles.alertIconWarning]}>
             <Ionicons name="calendar-outline" size={20} color={PaperTheme.warning} />
           </View>
           <View style={styles.alertContent}>
             <Text style={styles.alertTitleWarning} numberOfLines={1}>
-              {upcomingDues.length} Aset Terjadwal Pekan Ini
+              {upcomingPmDues.length} Jadwal PM Pekan Ini
             </Text>
             <Text style={styles.alertSubtitleWarning} numberOfLines={1}>
-              Jadwal pemeliharaan pencegahan dalam 7 hari ke depan
+              Jadwal preventive maintenance dalam 7 hari ke depan
             </Text>
           </View>
           <View style={styles.alertAction}>
@@ -752,7 +818,9 @@ export default function BerandaScreen() {
                   {summary.totalMaintenance.toLocaleString('id-ID')}
                 </Text>
                 <Text style={styles.metricSubtitle} numberOfLines={1}>
-                  Perlu Servis / Review
+                  {(summary.activePmSchedules || 0) > 0 || (summary.openCorrectiveTickets || 0) > 0
+                    ? `${summary.activePmSchedules || 0} PM • ${summary.openCorrectiveTickets || 0} CM aktif`
+                    : 'PM & Tiket CM'}
                 </Text>
               </View>
 

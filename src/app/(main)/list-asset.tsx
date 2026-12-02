@@ -1,11 +1,21 @@
-import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, View, FlatList, ActivityIndicator, Alert, TextInput, TouchableOpacity } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import * as SecureStore from 'expo-secure-store';
-// Import Ionicons untuk mengambil gambar silang (close)
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, router } from 'expo-router';
+import { router } from 'expo-router';
 import { API_BASE_URL } from '@/constants/api';
-
+import { getAssetCategoryMeta } from '@/constants/assetCategory';
+import { PaperTheme } from '@/constants/theme';
 
 interface Asset {
   assetId: string;
@@ -14,141 +24,136 @@ interface Asset {
   rowId: string;
 }
 
-interface CategoryStyle {
-  color: string;
-  badgeBg: string;
-  cardBorder: string;
-  icon: keyof typeof Ionicons.glyphMap;
-}
-
-const getCategoryStyle = (categoryName?: string): CategoryStyle => {
-  const cat = (categoryName || '').toLowerCase().trim();
-
-  // 1. Building -> Biru
-  if (cat.includes('build')) {
-    return {
-      color: '#0969DA',
-      badgeBg: '#DDF4FF',
-      cardBorder: '#0969DA',
-      icon: 'business-outline',
-    };
-  }
-
-  // 2. Infrastruktur -> Oren
-  if (cat.includes('infra')) {
-    return {
-      color: '#BC4C00',
-      badgeBg: '#FFF1E5',
-      cardBorder: '#BC4C00',
-      icon: 'construct-outline',
-    };
-  }
-
-  // 3. Operating-Equipment -> Hijau / Emerald
-  if (cat.includes('oper') || cat.includes('equip') || cat.includes('alat')) {
-    return {
-      color: '#1A7F37',
-      badgeBg: '#DAFBE1',
-      cardBorder: '#1A7F37',
-      icon: 'hardware-chip-outline',
-    };
-  }
-
-  // 4. Furniture & Fixture -> Ungu / Violet
-  if (cat.includes('furn') || cat.includes('fixt') || cat.includes('meub')) {
-    return {
-      color: '#8250DF',
-      badgeBg: '#FBEFFF',
-      cardBorder: '#8250DF',
-      icon: 'cube-outline',
-    };
-  }
-
-  // Default / Lainnya
-  return {
-    color: '#57606A',
-    badgeBg: '#F1F3F5',
-    cardBorder: '#6E7781',
-    icon: 'layers-outline',
-  };
-};
+const PAGE_LIMIT = 20;
+const SKELETON_ROWS = [0, 1, 2, 3, 4, 5, 6];
 
 export default function ListAssetScreen() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  
-  // State untuk Pagination
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // Pagination state
   const [page, setPage] = useState(1);
   const [isMoreLoading, setIsMoreLoading] = useState(false);
   const [isLastPage, setIsLastPage] = useState(false);
 
-  // State untuk Search
+  // Error states (initial/search vs pagination)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+
+  // Search state
   const [searchQuery, setSearchQuery] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
+  const searchInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const requestIdRef = useRef(0);
 
-  // Fungsi fetch data utama
-  const fetchAssets = async (pageNumber: number, currentSearch: string) => {
-    if (pageNumber > 1 && isLastPage) return;
+  const fetchAssets = useCallback(
+    async (
+      pageNumber: number,
+      currentSearch: string,
+      options?: { isRefresh?: boolean }
+    ) => {
+      const reqId = ++requestIdRef.current;
 
-    try {
-      const token = await SecureStore.getItemAsync('user_token');
-      if (!token) {
-        Alert.alert('Sesi Habis', 'Token tidak ditemukan, silakan login ulang.');
-        setIsLoading(false);
-        return;
+      if (pageNumber === 1) {
+        setErrorMessage(null);
+        setLoadMoreError(null);
+      } else {
+        setLoadMoreError(null);
       }
 
-      const formData = new FormData();
-      formData.append('page', pageNumber.toString());
-      formData.append('limit', '20');
-      formData.append('search', currentSearch);
-
-      const response = await fetch(`${API_BASE_URL}/assetinfo`, {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}` },
-        body: formData,
-      });
-
-      const rawText = await response.text();
-      const isUnauthorized =
-        response.status === 401 ||
-        (response.status === 500 && (rawText.includes('unauthorized') || rawText.includes('Token has expired')));
-
-      if (isUnauthorized) {
-        await SecureStore.deleteItemAsync('user_token');
-        Alert.alert('Sesi Telah Berakhir', 'Sesi login Anda telah habis masa berlakunya. Silakan login kembali.', [
-          { text: 'Masuk Kembali', onPress: () => router.replace('/') }
-        ]);
-        return;
-      }
-
-      let data: any = null;
       try {
-        data = JSON.parse(rawText);
-      } catch {
-        data = null;
-      }
+        const token = await SecureStore.getItemAsync('user_token');
+        if (!token) {
+          if (reqId !== requestIdRef.current) return;
+          Alert.alert('Sesi Habis', 'Token tidak ditemukan, silakan login ulang.', [
+            { text: 'Masuk Kembali', onPress: () => router.replace('/') },
+          ]);
+          return;
+        }
 
-      if (Array.isArray(data)) {
-        if (data.length === 0) {
-          setIsLastPage(true);
+        const formData = new FormData();
+        formData.append('page', pageNumber.toString());
+        formData.append('limit', PAGE_LIMIT.toString());
+        formData.append('search', currentSearch.trim());
+
+        const response = await fetch(`${API_BASE_URL}/assetinfo`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData,
+        });
+
+        const rawText = await response.text();
+        if (reqId !== requestIdRef.current) return;
+
+        const isUnauthorized =
+          response.status === 401 ||
+          (response.status === 500 &&
+            (rawText.includes('unauthorized') || rawText.includes('Token has expired')));
+
+        if (isUnauthorized) {
+          await SecureStore.deleteItemAsync('user_token');
+          Alert.alert(
+            'Sesi Telah Berakhir',
+            'Sesi login Anda telah habis masa berlakunya. Silakan login kembali.',
+            [{ text: 'Masuk Kembali', onPress: () => router.replace('/') }]
+          );
+          return;
+        }
+
+        let data: unknown = null;
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
+
+        if (!response.ok || !Array.isArray(data)) {
+          const msg =
+            data && typeof data === 'object' && 'message' in data
+              ? String((data as { message?: unknown }).message)
+              : 'Gagal memuat daftar aset dari server.';
+          if (pageNumber === 1) {
+            setErrorMessage(msg);
+          } else {
+            setLoadMoreError(msg);
+          }
+          return;
+        }
+
+        const parsedRows = data as Asset[];
+        if (pageNumber === 1) {
+          setAssets(parsedRows);
+          setAppliedQuery(currentSearch.trim());
+        } else if (parsedRows.length > 0) {
+          setAssets((prevAssets) => [...prevAssets, ...parsedRows]);
+        }
+
+        setPage(pageNumber);
+        setIsLastPage(parsedRows.length < PAGE_LIMIT);
+      } catch (error) {
+        if (reqId !== requestIdRef.current) return;
+        console.error(error);
+        const msg = 'Tidak dapat terhubung ke server. Periksa koneksi jaringan Anda.';
+        if (pageNumber === 1) {
+          setErrorMessage(msg);
         } else {
-          setAssets(prevAssets => pageNumber === 1 ? data : [...prevAssets, ...data]);
-          setPage(pageNumber);
-          if (data.length < 20) {
-            setIsLastPage(true);
+          setLoadMoreError(msg);
+        }
+      } finally {
+        if (reqId === requestIdRef.current) {
+          setIsLoading(false);
+          setIsMoreLoading(false);
+          if (options?.isRefresh) {
+            setIsRefreshing(false);
           }
         }
       }
-    } catch (error) {
-      Alert.alert('Error Sistem', 'Gagal memuat data dari server.');
-      console.error(error);
-    } finally {
-      setIsLoading(false);
-      setIsMoreLoading(false);
-    }
-  };
+    },
+    []
+  );
 
-  // Efek Debounce untuk Live Search
+  // Debounced live search
   useEffect(() => {
     setIsLoading(true);
     setIsLastPage(false);
@@ -156,105 +161,315 @@ export default function ListAssetScreen() {
 
     const delayDebounceFn = setTimeout(() => {
       fetchAssets(1, searchQuery);
-    }, 500);
+    }, 350);
 
     return () => clearTimeout(delayDebounceFn);
-  }, [searchQuery]);
+  }, [searchQuery, fetchAssets]);
 
-  // Fungsi khusus untuk mengosongkan kolom pencarian & reset filter total
   const handleClearSearch = () => {
-    setSearchQuery(''); // Mengosongkan teks akan otomatis memicu useEffect di atas untuk fetch data awal dari nol
+    setSearchQuery('');
+    searchInputRef.current?.focus();
   };
 
-  // Handler saat scroll mentok bawah
-  const handleLoadMore = () => {
-    if (isMoreLoading || isLastPage) return;
+  const handleRefresh = useCallback(() => {
+    setIsRefreshing(true);
+    setIsLastPage(false);
+    fetchAssets(1, searchQuery, { isRefresh: true });
+  }, [fetchAssets, searchQuery]);
 
+  const handleRetryInitial = useCallback(() => {
+    setIsLoading(true);
+    setIsLastPage(false);
+    fetchAssets(1, searchQuery);
+  }, [fetchAssets, searchQuery]);
+
+  const handleLoadMore = useCallback(() => {
+    if (isLoading || isRefreshing || isMoreLoading || isLastPage || loadMoreError) return;
     setIsMoreLoading(true);
-    const nextPage = page + 1;
-    fetchAssets(nextPage, searchQuery);
-  };
+    fetchAssets(page + 1, searchQuery);
+  }, [isLoading, isRefreshing, isMoreLoading, isLastPage, loadMoreError, fetchAssets, page, searchQuery]);
+
+  const handleRetryLoadMore = useCallback(() => {
+    if (isMoreLoading) return;
+    setIsMoreLoading(true);
+    fetchAssets(page + 1, searchQuery);
+  }, [isMoreLoading, fetchAssets, page, searchQuery]);
+
+  const renderSkeleton = () => (
+    <View style={styles.groupedContainer} accessibilityLabel="Memuat daftar aset">
+      {SKELETON_ROWS.map((key, idx) => (
+        <View
+          key={key}
+          style={[
+            styles.skeletonRow,
+            idx < SKELETON_ROWS.length - 1 && styles.rowDivider,
+          ]}
+        >
+          <View style={styles.skeletonIcon} />
+          <View style={styles.skeletonBody}>
+            <View style={[styles.skeletonLine, { width: idx % 2 === 0 ? '78%' : '64%' }]} />
+            <View style={styles.skeletonMetaRow}>
+              <View style={[styles.skeletonLineSm, { width: 88 }]} />
+              <View style={[styles.skeletonLineSm, { width: 64 }]} />
+            </View>
+          </View>
+        </View>
+      ))}
+    </View>
+  );
 
   const renderFooter = () => {
-    if (!isMoreLoading) return null;
+    if (isMoreLoading) {
+      return (
+        <View style={styles.footerContainer}>
+          <ActivityIndicator size="small" color={PaperTheme.accentColor} />
+          <Text style={styles.footerText}>Memuat aset berikutnya...</Text>
+        </View>
+      );
+    }
+
+    if (loadMoreError) {
+      return (
+        <Pressable
+          onPress={handleRetryLoadMore}
+          style={({ pressed }) => [
+            styles.footerRetryButton,
+            pressed && styles.footerRetryPressed,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Coba muat halaman berikutnya"
+        >
+          <Ionicons name="refresh-outline" size={16} color={PaperTheme.accentColor} />
+          <Text style={styles.footerRetryText}>Gagal memuat lebih banyak. Ketuk untuk coba lagi</Text>
+        </Pressable>
+      );
+    }
+
+    if (isLastPage && assets.length > 0) {
+      return (
+        <View style={styles.footerContainer}>
+          <Text style={styles.footerEndText}>
+            Semua {assets.length.toLocaleString('id-ID')} aset telah ditampilkan
+          </Text>
+        </View>
+      );
+    }
+
+    return null;
+  };
+
+  const renderEmpty = () => {
+    const hasSearch = appliedQuery.length > 0;
     return (
-      <View style={styles.footerLoading}>
-        <ActivityIndicator size="small" color="#0969DA" />
-        <Text style={styles.footerText}>Memuat aset berikutnya...</Text>
+      <View style={styles.stateCard}>
+        <View style={styles.stateIconTile}>
+          <Ionicons
+            name={hasSearch ? 'search-outline' : 'layers-outline'}
+            size={24}
+            color={PaperTheme.textSecondary}
+          />
+        </View>
+        <Text style={styles.stateTitle}>
+          {hasSearch ? 'Aset tidak ditemukan' : 'Belum ada data aset'}
+        </Text>
+        <Text style={styles.stateSubtitle}>
+          {hasSearch
+            ? `Tidak ada aset yang cocok dengan "${appliedQuery}". Coba kata kunci lain atau periksa ID aset.`
+            : 'Daftar aset akan muncul di sini setelah tersedia di sistem.'}
+        </Text>
+        {hasSearch ? (
+          <Pressable
+            onPress={() => setSearchQuery('')}
+            style={({ pressed }) => [
+              styles.secondaryActionButton,
+              pressed && styles.secondaryActionPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Reset pencarian"
+          >
+            <Text style={styles.secondaryActionText}>Reset Pencarian</Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            onPress={handleRetryInitial}
+            style={({ pressed }) => [
+              styles.secondaryActionButton,
+              pressed && styles.secondaryActionPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Muat ulang daftar aset"
+          >
+            <Text style={styles.secondaryActionText}>Muat Ulang</Text>
+          </Pressable>
+        )}
       </View>
     );
   };
 
-  const renderAssetItem = ({ item }: { item: Asset }) => {
-    const catStyle = getCategoryStyle(item.category);
+  const renderAssetItem = ({ item, index }: { item: Asset; index: number }) => {
+    const catMeta = getAssetCategoryMeta(item.category);
+    const isFirst = index === 0;
+    const isLast = index === assets.length - 1;
 
     return (
-      <TouchableOpacity 
-        activeOpacity={0.7}
-        onPress={() => router.push({ pathname: '/asset-detail', params: { rowId: item.rowId } })}
+      <Pressable
+        onPress={() =>
+          router.push({ pathname: '/asset-detail', params: { rowId: item.rowId } })
+        }
+        style={({ pressed }) => [
+          styles.row,
+          isFirst && styles.rowFirst,
+          isLast && styles.rowLast,
+          !isLast && styles.rowDivider,
+          pressed && styles.rowPressed,
+        ]}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.descs || 'Aset'}, ID ${item.assetId || 'tidak tersedia'}, kategori ${item.category || 'umum'}`}
+        accessibilityHint="Ketuk untuk membuka detail aset"
       >
-        <View style={[styles.card, { borderLeftColor: catStyle.cardBorder }]}>
-          <View style={styles.cardHeader}>
-            <Text style={[styles.assetId, { color: catStyle.color }]}>{item.assetId || 'NO ID'}</Text>
-            <View style={[styles.categoryBadge, { backgroundColor: catStyle.badgeBg }]}>
-              <Text style={[styles.categoryBadgeText, { color: catStyle.color }]}>
-                {item.category || 'GENERAL'}
+        <View style={[styles.iconTile, { backgroundColor: catMeta.tintBg }]}>
+          <Ionicons name={catMeta.icon} size={20} color={catMeta.color} />
+        </View>
+
+        <View style={styles.rowContent}>
+          <Text style={styles.assetTitle} numberOfLines={2}>
+            {item.descs || 'Tidak ada deskripsi'}
+          </Text>
+
+          <View style={styles.rowMeta}>
+            <Text style={styles.assetIdText} numberOfLines={1}>
+              {item.assetId || 'NO ID'}
+            </Text>
+            <View style={styles.metaDot} />
+            <View style={styles.categoryChip}>
+              <Text style={styles.categoryChipText} numberOfLines={1}>
+                {item.category || 'Umum'}
               </Text>
-              <Ionicons 
-                name={catStyle.icon} 
-                size={12} 
-                color={catStyle.color} 
-                style={styles.categoryIcon} 
-              />
             </View>
           </View>
-          <Text style={styles.descsText}>{item.descs || 'Tidak ada deskripsi.'}</Text>
-          <Text style={styles.rowIdText}>Row ID: #{item.rowId}</Text>
         </View>
-      </TouchableOpacity>
+
+        <Ionicons
+          name="chevron-forward"
+          size={16}
+          color={PaperTheme.textMuted}
+          style={styles.chevron}
+        />
+      </Pressable>
     );
   };
 
   return (
     <View style={styles.container}>
-      
-      {/* Wadah pembungkus SearchBar agar posisi tombol X bisa melayang di dalam */}
-      <View style={styles.searchContainer}>
-        <TextInput 
-          style={styles.searchBar} 
-          placeholder="Ketik nama aset (contoh: smart tv)..." 
-          placeholderTextColor="#8C959F"
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-        />
-        
-        {/* Tombol X hanya akan muncul jika ada teks yang diketik di dalam search bar */}
-        {searchQuery.length > 0 && (
-          <TouchableOpacity 
-            style={styles.clearButton} 
-            onPress={handleClearSearch}
-            activeOpacity={0.5}
-          >
-            <Ionicons name="close-circle" size={20} color="#656D76" />
-          </TouchableOpacity>
+      {/* iOS-style Search Field */}
+      <View style={styles.searchSection}>
+        <View style={styles.searchField}>
+          <Ionicons
+            name="search-outline"
+            size={18}
+            color={PaperTheme.textMuted}
+            style={styles.searchIcon}
+          />
+          <TextInput
+            ref={searchInputRef}
+            style={styles.searchInput}
+            placeholder="Cari ID, nama, atau kategori aset..."
+            placeholderTextColor={PaperTheme.textMuted}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            returnKeyType="search"
+            autoCorrect={false}
+            autoCapitalize="none"
+            accessibilityLabel="Cari aset"
+          />
+          {searchQuery.length > 0 && (
+            <Pressable
+              onPress={handleClearSearch}
+              hitSlop={10}
+              style={({ pressed }) => [
+                styles.clearButton,
+                pressed && { opacity: 0.6 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Hapus pencarian"
+            >
+              <Ionicons name="close-circle" size={18} color={PaperTheme.textMuted} />
+            </Pressable>
+          )}
+        </View>
+
+        {/* Subtle results bar */}
+        {!isLoading && !errorMessage && (
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryText} numberOfLines={1}>
+              {appliedQuery
+                ? `Hasil "${appliedQuery}" • ${assets.length.toLocaleString('id-ID')} aset`
+                : `${assets.length.toLocaleString('id-ID')} aset ditampilkan`}
+            </Text>
+            {appliedQuery.length > 0 && (
+              <Pressable
+                onPress={() => setSearchQuery('')}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Reset filter pencarian"
+              >
+                <Text style={styles.summaryReset}>Reset</Text>
+              </Pressable>
+            )}
+          </View>
         )}
       </View>
 
+      {/* Main Content */}
       {isLoading && page === 1 ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#0969DA" />
-          <Text style={styles.loadingText}>Mencari aset...</Text>
+        <View style={styles.listPadding}>{renderSkeleton()}</View>
+      ) : errorMessage ? (
+        <View style={styles.listPadding}>
+          <View style={styles.stateCard}>
+            <View style={[styles.stateIconTile, { backgroundColor: PaperTheme.dangerLight }]}>
+              <Ionicons name="cloud-offline-outline" size={24} color={PaperTheme.danger} />
+            </View>
+            <Text style={styles.stateTitle}>Gagal Memuat Aset</Text>
+            <Text style={styles.stateSubtitle}>{errorMessage}</Text>
+            <Pressable
+              onPress={handleRetryInitial}
+              style={({ pressed }) => [
+                styles.primaryActionButton,
+                pressed && styles.primaryActionPressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Coba lagi memuat daftar aset"
+            >
+              <Ionicons name="refresh-outline" size={16} color="#FFFFFF" />
+              <Text style={styles.primaryActionText}>Coba Lagi</Text>
+            </Pressable>
+          </View>
         </View>
       ) : (
         <FlatList
           data={assets}
-          keyExtractor={(item, index) => item.rowId ? item.rowId.toString() : index.toString()}
+          keyExtractor={(item, index) =>
+            item.rowId ? item.rowId.toString() : `asset-${index}`
+          }
           renderItem={renderAssetItem}
-          contentContainerStyle={styles.listContainer}
+          contentContainerStyle={[
+            styles.listContent,
+            assets.length === 0 && styles.listContentEmpty,
+          ]}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
           onEndReached={handleLoadMore}
-          onEndReachedThreshold={0.3}
+          onEndReachedThreshold={0.35}
           ListFooterComponent={renderFooter}
-          ListEmptyComponent={<Text style={styles.emptyText}>Aset yang Anda cari tidak ditemukan.</Text>}
+          ListEmptyComponent={renderEmpty}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={handleRefresh}
+              tintColor={PaperTheme.accentColor}
+              colors={[PaperTheme.accentColor]}
+            />
+          }
         />
       )}
     </View>
@@ -262,66 +477,301 @@ export default function ListAssetScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F4F6F8', padding: 15 },
-  // Style baru untuk pembungkus search bar
-  searchContainer: {
-    position: 'relative',
-    justifyContent: 'center',
-    marginBottom: 15,
+  container: {
+    flex: 1,
+    backgroundColor: PaperTheme.screenBg,
   },
-  searchBar: { 
-    backgroundColor: '#FFFFFF', 
-    color: '#1F2328', 
-    paddingVertical: 12, 
-    paddingLeft: 15, 
-    paddingRight: 45,
-    borderRadius: 8, 
-    fontSize: 15, 
-    borderWidth: 1, 
-    borderColor: '#D0D7DE' 
+  searchSection: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 10,
+    backgroundColor: PaperTheme.screenBg,
   },
-  clearButton: {
-    position: 'absolute',
-    right: 15,
-    padding: 5,
-  },
-  listContainer: { paddingBottom: 20 },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
-    padding: 15,
-    marginBottom: 12,
-    borderLeftWidth: 4,
-    borderWidth: 1,
-    borderColor: '#E1E4E8',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 5,
-    elevation: 2,
-  },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
-  assetId: { fontSize: 16, fontWeight: 'bold' },
-  categoryBadge: {
+  searchField: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+    backgroundColor: PaperTheme.cardBg,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: PaperTheme.borderColor,
+    minHeight: 44,
+    paddingHorizontal: 12,
   },
-  categoryBadgeText: {
+  searchIcon: {
+    marginRight: 8,
+  },
+  searchInput: {
+    flex: 1,
+    color: PaperTheme.textPrimary,
+    fontSize: 15,
+    paddingVertical: 10,
+  },
+  clearButton: {
+    marginLeft: 6,
+    padding: 4,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 10,
+    paddingHorizontal: 4,
+  },
+  summaryText: {
+    flex: 1,
+    color: PaperTheme.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  summaryReset: {
+    color: PaperTheme.accentColor,
+    fontSize: 12,
+    fontWeight: '600',
+    marginLeft: 12,
+  },
+  listPadding: {
+    paddingHorizontal: 16,
+  },
+  listContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 28,
+  },
+  listContentEmpty: {
+    flexGrow: 1,
+  },
+
+  // Inset-grouped rows (matches Beranda's groupedCard language)
+  groupedContainer: {
+    backgroundColor: PaperTheme.cardBg,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: PaperTheme.borderColor,
+    overflow: 'hidden',
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: PaperTheme.cardBg,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    gap: 12,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: PaperTheme.borderColor,
+  },
+  rowFirst: {
+    borderTopWidth: 1,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+  },
+  rowLast: {
+    borderBottomWidth: 1,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+  },
+  rowDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PaperTheme.borderColor,
+  },
+  rowPressed: {
+    backgroundColor: PaperTheme.pillBg,
+  },
+  iconTile: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowContent: {
+    flex: 1,
+    gap: 5,
+  },
+  assetTitle: {
+    color: PaperTheme.textPrimary,
+    fontSize: 15,
+    fontWeight: '600',
+    lineHeight: 20,
+  },
+  rowMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  assetIdText: {
+    color: PaperTheme.accentColor,
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  metaDot: {
+    width: 3,
+    height: 3,
+    borderRadius: 1.5,
+    backgroundColor: PaperTheme.paperBorder,
+  },
+  categoryChip: {
+    backgroundColor: PaperTheme.pillBg,
+    borderWidth: 1,
+    borderColor: PaperTheme.borderColor,
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    maxWidth: 160,
+  },
+  categoryChipText: {
+    color: PaperTheme.textSecondary,
     fontSize: 11,
+    fontWeight: '600',
+  },
+  chevron: {
+    marginLeft: 2,
+  },
+
+  // Skeleton loading
+  skeletonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    gap: 12,
+  },
+  skeletonIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: PaperTheme.inputBg,
+  },
+  skeletonBody: {
+    flex: 1,
+    gap: 8,
+  },
+  skeletonLine: {
+    height: 14,
+    borderRadius: 6,
+    backgroundColor: PaperTheme.inputBg,
+  },
+  skeletonMetaRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  skeletonLineSm: {
+    height: 11,
+    borderRadius: 5,
+    backgroundColor: PaperTheme.borderLight,
+  },
+
+  // Empty & Error states
+  stateCard: {
+    backgroundColor: PaperTheme.cardBg,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: PaperTheme.borderColor,
+    paddingVertical: 32,
+    paddingHorizontal: 24,
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
+  },
+  stateIconTile: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    backgroundColor: PaperTheme.pillBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  stateTitle: {
+    color: PaperTheme.textPrimary,
+    fontSize: 16,
     fontWeight: '700',
-    textTransform: 'uppercase',
+    textAlign: 'center',
   },
-  categoryIcon: {
-    marginLeft: 4,
+  stateSubtitle: {
+    color: PaperTheme.textSecondary,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+    marginBottom: 8,
   },
-  descsText: { fontSize: 14, color: '#1F2328', lineHeight: 20, marginBottom: 8 },
-  rowIdText: { fontSize: 11, color: '#656D76', textAlign: 'right' },
-  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  loadingText: { color: '#656D76', marginTop: 10 },
-  emptyText: { color: '#656D76', textAlign: 'center', marginTop: 50 },
-  footerLoading: { paddingVertical: 20, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 10 },
-  footerText: { color: '#656D76', fontSize: 13 }
+  primaryActionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: PaperTheme.accentColor,
+    borderRadius: 12,
+    minHeight: 44,
+    paddingHorizontal: 20,
+  },
+  primaryActionPressed: {
+    opacity: 0.85,
+  },
+  primaryActionText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  secondaryActionButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: PaperTheme.pillBg,
+    borderWidth: 1,
+    borderColor: PaperTheme.paperBorder,
+    borderRadius: 12,
+    minHeight: 44,
+    paddingHorizontal: 20,
+  },
+  secondaryActionPressed: {
+    backgroundColor: PaperTheme.inputBg,
+  },
+  secondaryActionText: {
+    color: PaperTheme.textPrimary,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+
+  // Footer
+  footerContainer: {
+    paddingVertical: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 8,
+  },
+  footerText: {
+    color: PaperTheme.textMuted,
+    fontSize: 13,
+  },
+  footerEndText: {
+    color: PaperTheme.textMuted,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  footerRetryButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    marginTop: 8,
+    borderRadius: 12,
+    backgroundColor: PaperTheme.cardBg,
+    borderWidth: 1,
+    borderColor: PaperTheme.borderColor,
+  },
+  footerRetryPressed: {
+    backgroundColor: PaperTheme.pillBg,
+  },
+  footerRetryText: {
+    color: PaperTheme.accentColor,
+    fontSize: 13,
+    fontWeight: '600',
+  },
 });
