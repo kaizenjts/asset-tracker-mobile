@@ -14,6 +14,8 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PERMISSIONS } from '@/constants/permissions';
+import { usePermissions } from '@/hooks/use-permissions';
 import {
   fetchSoHeaders,
   fetchSoItems,
@@ -38,6 +40,8 @@ interface LocationGroupData {
 
 export default function ReportKertasKerjaScreen() {
   const insets = useSafeAreaInsets();
+  const { can } = usePermissions();
+  const canViewOpname = can(PERMISSIONS.STOCK_OPNAME_VIEW);
   const { txnId: paramTxnId } = useLocalSearchParams<{ txnId?: string }>();
   const [headerInfo, setHeaderInfo] = useState<SoHeader | null>(null);
   const [locations, setLocations] = useState<SoLocation[]>([]);
@@ -187,6 +191,59 @@ export default function ReportKertasKerjaScreen() {
   }, [groupData]);
 
   const c = paperPalette;
+
+  if (!canViewOpname) {
+    return (
+      <View
+        style={[
+          styles.screenContainer,
+          {
+            backgroundColor: c.screenBg,
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+          },
+        ]}
+      >
+        <Ionicons name="lock-closed-outline" size={44} color={c.textMuted} />
+        <Text
+          style={{
+            marginTop: 12,
+            fontSize: 16,
+            fontWeight: '700',
+            color: c.textPrimary,
+            textAlign: 'center',
+          }}
+        >
+          Akses Dibatasi
+        </Text>
+        <Text
+          style={{
+            marginTop: 6,
+            fontSize: 13,
+            color: c.textMuted,
+            textAlign: 'center',
+            lineHeight: 19,
+          }}
+        >
+          Akun Anda tidak memiliki izin untuk melihat laporan Kertas Kerja Opname.
+        </Text>
+        <TouchableOpacity
+          style={{
+            marginTop: 16,
+            backgroundColor: c.accentColor,
+            paddingHorizontal: 20,
+            paddingVertical: 10,
+            borderRadius: 8,
+          }}
+          onPress={() => router.back()}
+          activeOpacity={0.8}
+        >
+          <Text style={{ color: '#FFFFFF', fontWeight: '600', fontSize: 13 }}>Kembali</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.screenContainer, { backgroundColor: c.screenBg }]}>

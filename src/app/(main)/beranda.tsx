@@ -13,8 +13,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { API_BASE_URL } from '@/constants/api';
+import { PERMISSIONS } from '@/constants/permissions';
 import { PaperTheme } from '@/constants/theme';
 import { fetchLogBookDue, LogBookDueItem } from '../../services/logBookService';
+import { usePermissions } from '@/hooks/use-permissions';
+import { useQrScanner } from '@/hooks/use-qr-scanner';
 
 interface DashboardSummary {
   totalAsset: number;
@@ -32,6 +35,7 @@ interface DashboardSummary {
   activePmSchedules?: number;
   duePmSchedules?: number;
   openCorrectiveTickets?: number;
+  onHoldTickets?: number;
   preventiveCount?: number;
   correctiveCount?: number;
 }
@@ -137,6 +141,7 @@ const isItemClosed = (status?: string) => {
 };
 
 export default function BerandaScreen() {
+  const { openScanner } = useQrScanner();
   const hasLoadedOnce = useRef(false);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -156,6 +161,11 @@ export default function BerandaScreen() {
     barcodeProgressPercentage: 0,
     totalMaintenance: 0,
   });
+
+  const { can, refreshPermissions, clearPermissions } = usePermissions();
+  const canViewOpname = can(PERMISSIONS.STOCK_OPNAME_VIEW);
+  const canViewMaintenance = can(PERMISSIONS.MAINTENANCE_VIEW);
+  const canManageEscalation = can(PERMISSIONS.MAINTENANCE_ESCALATION_MANAGE);
 
   const [categories, setCategories] = useState<DashboardCategory[]>([]);
   const [trends, setTrends] = useState<DashboardTrend[]>([]);
@@ -186,6 +196,7 @@ export default function BerandaScreen() {
       if (storedUser) {
         setUserName(storedUser);
       }
+      refreshPermissions().catch(() => {});
 
       const formData = new FormData();
       const response = await fetch(`${API_BASE_URL}/dashboardall`, {
@@ -242,6 +253,7 @@ export default function BerandaScreen() {
               activePmSchedules: Number(payload.summary.activePmSchedules) || 0,
               duePmSchedules: Number(payload.summary.duePmSchedules) || 0,
               openCorrectiveTickets: Number(payload.summary.openCorrectiveTickets) || 0,
+              onHoldTickets: Number(payload.summary.onHoldTickets) || 0,
               preventiveCount: Number(payload.summary.preventiveCount) || 0,
               correctiveCount: Number(payload.summary.correctiveCount) || 0,
             });
@@ -308,6 +320,7 @@ export default function BerandaScreen() {
               barcodePending: Number(s.barcodePending) || 0,
               barcodeProgressPercentage: Number(s.barcodeProgressPercentage) || 0,
               totalMaintenance: Number(s.totalMaintenance) || 0,
+              onHoldTickets: Number(s.onHoldTickets) || 0,
             }));
           }
         } else {
@@ -401,10 +414,6 @@ export default function BerandaScreen() {
   const opnamePercent = Math.min(Math.max(Math.round(summary.opnameProgressPercentage), 0), 100);
   const opnameBarWidth =
     summary.opnameCompleted > 0 ? Math.max(opnamePercent, 5) : opnamePercent;
-  const hasValuation =
-    summary.totalCost > 0 &&
-    Boolean(summary.totalCostFormatted) &&
-    summary.totalCostFormatted !== '0';
 
   const handleNotificationPress = () => {
     if (urgentPmDues.length > 0) {
@@ -428,7 +437,12 @@ export default function BerandaScreen() {
         text: 'Keluar',
         style: 'destructive',
         onPress: async () => {
-          await SecureStore.deleteItemAsync('user_token');
+          await Promise.all([
+            SecureStore.deleteItemAsync('user_token'),
+            SecureStore.deleteItemAsync('user_role'),
+            SecureStore.deleteItemAsync('user_permissions'),
+          ]);
+          clearPermissions();
           router.replace('/');
         },
       },
@@ -498,6 +512,24 @@ export default function BerandaScreen() {
               />
             ) : null}
           </Pressable>
+
+          {canManageEscalation ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.headerIconButton,
+                pressed && styles.buttonPressed,
+              ]}
+              onPress={() => router.push('/escalation-config')}
+              accessibilityRole="button"
+              accessibilityLabel="Konfigurasi Eskalasi Admin"
+            >
+              <Ionicons
+                name="shield-checkmark-outline"
+                size={20}
+                color={PaperTheme.accentColor}
+              />
+            </Pressable>
+          ) : null}
 
           <Pressable
             style={({ pressed }) => [
@@ -593,6 +625,35 @@ export default function BerandaScreen() {
         </Pressable>
       ) : null}
 
+      {(summary.onHoldTickets || 0) > 0 ? (
+        <Pressable
+          style={({ pressed }) => [
+            styles.alertBanner,
+            styles.alertBannerWarning,
+            pressed && styles.cardPressed,
+          ]}
+          onPress={() => router.push({ pathname: '/log-book', params: { filter: 'on_hold' } })}
+          accessibilityRole="button"
+          accessibilityLabel={`${summary.onHoldTickets} tiket sedang on hold. Ketuk untuk melihat.`}
+        >
+          <View style={[styles.alertIconBox, styles.alertIconWarning]}>
+            <Ionicons name="pause-circle-outline" size={20} color="#B45309" />
+          </View>
+          <View style={styles.alertContent}>
+            <Text style={styles.alertTitleWarning} numberOfLines={1}>
+              {summary.onHoldTickets} Pekerjaan Sedang ON HOLD
+            </Text>
+            <Text style={styles.alertSubtitleWarning} numberOfLines={1}>
+              Menunggu spare part, alat, atau vendor — ketuk untuk memantau
+            </Text>
+          </View>
+          <View style={styles.alertAction}>
+            <Text style={styles.alertActionTextWarning}>Pantau</Text>
+            <Ionicons name="chevron-forward" size={14} color={PaperTheme.warning} />
+          </View>
+        </Pressable>
+      ) : null}
+
       {urgentPmDues.length === 0 && upcomingPmDues.length > 0 ? (
         <Pressable
           style={({ pressed }) => [
@@ -681,14 +742,6 @@ export default function BerandaScreen() {
             </View>
 
             <View style={styles.heroMetaRow}>
-              {hasValuation ? (
-                <View style={styles.heroMetaItem}>
-                  <Text style={styles.heroMetaLabel}>Nilai Perolehan</Text>
-                  <Text style={styles.heroMetaValue} numberOfLines={1}>
-                    {summary.totalCostFormatted}
-                  </Text>
-                </View>
-              ) : null}
               <View style={styles.heroMetaItem}>
                 <Text style={styles.heroMetaLabel}>Kategori</Text>
                 <Text style={styles.heroMetaValue}>
@@ -730,110 +783,120 @@ export default function BerandaScreen() {
           </Pressable>
 
           {/* Secondary Metric Pair: Kertas Kerja Opname & Maintenance */}
-          <View style={styles.metricPairRow}>
-            {/* Kertas Kerja Opname */}
-            <Pressable
-              style={({ pressed }) => [styles.metricCard, pressed && styles.cardPressed]}
-              onPress={() => router.push('/(main)/stock-opname')}
-              accessibilityRole="button"
-              accessibilityLabel={`Kertas kerja opname, ${summary.opnameCompleted} dari ${summary.totalAsset} aset selesai, ${opnamePercent} persen.`}
-            >
-              <View style={styles.metricCardHeader}>
-                <Text style={styles.cardEyebrow}>KERTAS KERJA</Text>
-                <View
-                  style={[
-                    styles.statusBadge,
-                    summary.opnamePending > 0
-                      ? styles.statusBadgeActive
-                      : styles.statusBadgeComplete,
-                  ]}
+          {canViewOpname || canViewMaintenance ? (
+            <View style={styles.metricPairRow}>
+              {/* Kertas Kerja Opname */}
+              {canViewOpname ? (
+                <Pressable
+                  style={({ pressed }) => [styles.metricCard, pressed && styles.cardPressed]}
+                  onPress={() => router.push('/(main)/stock-opname')}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Kertas kerja opname, ${summary.opnameCompleted} dari ${summary.totalAsset} aset selesai, ${opnamePercent} persen.`}
                 >
-                  <View
-                    style={[
-                      styles.statusDot,
-                      summary.opnamePending > 0
-                        ? styles.statusDotActive
-                        : styles.statusDotComplete,
-                    ]}
-                  />
-                  <Text
-                    style={[
-                      styles.statusText,
-                      summary.opnamePending > 0
-                        ? styles.statusTextActive
-                        : styles.statusTextComplete,
-                    ]}
-                  >
-                    {summary.opnamePending > 0 ? 'OPNAME' : 'TUNTAS'}
-                  </Text>
-                </View>
-              </View>
+                  <View style={styles.metricCardHeader}>
+                    <Text style={styles.cardEyebrow}>KERTAS KERJA</Text>
+                    <View
+                      style={[
+                        styles.statusBadge,
+                        summary.opnamePending > 0
+                          ? styles.statusBadgeActive
+                          : styles.statusBadgeComplete,
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.statusDot,
+                          summary.opnamePending > 0
+                            ? styles.statusDotActive
+                            : styles.statusDotComplete,
+                        ]}
+                      />
+                      <Text
+                        style={[
+                          styles.statusText,
+                          summary.opnamePending > 0
+                            ? styles.statusTextActive
+                            : styles.statusTextComplete,
+                        ]}
+                      >
+                        {summary.opnamePending > 0 ? 'OPNAME' : 'TUNTAS'}
+                      </Text>
+                    </View>
+                  </View>
 
-              <View style={styles.metricBody}>
-                <Text style={styles.opnameFraction} numberOfLines={1}>
-                  {summary.opnameCompleted.toLocaleString('id-ID')}
-                  <Text style={styles.opnameDenominator}>
-                    {' '}
-                    / {summary.totalAsset.toLocaleString('id-ID')}
-                  </Text>
-                </Text>
-                <Text style={styles.metricSubtitle} numberOfLines={1}>
-                  {summary.opnamePending > 0
-                    ? `${summary.opnamePending.toLocaleString('id-ID')} belum selesai`
-                    : 'Semua opname tuntas'}
-                </Text>
-              </View>
+                  <View style={styles.metricBody}>
+                    <Text style={styles.opnameFraction} numberOfLines={1}>
+                      {summary.opnameCompleted.toLocaleString('id-ID')}
+                      <Text style={styles.opnameDenominator}>
+                        {' '}
+                        / {summary.totalAsset.toLocaleString('id-ID')}
+                      </Text>
+                    </Text>
+                    <Text style={styles.metricSubtitle} numberOfLines={1}>
+                      {summary.opnamePending > 0
+                        ? `${summary.opnamePending.toLocaleString('id-ID')} belum selesai`
+                        : 'Semua opname tuntas'}
+                    </Text>
+                  </View>
 
-              <View style={styles.progressBarWrapper}>
-                <View style={styles.progressBarTrack}>
-                  <View
-                    style={[styles.progressBarFill, { width: `${opnameBarWidth}%` }]}
-                  />
-                </View>
-                <Text style={styles.progressPercentText}>{opnamePercent}%</Text>
-              </View>
-            </Pressable>
+                  <View style={styles.progressBarWrapper}>
+                    <View style={styles.progressBarTrack}>
+                      <View
+                        style={[styles.progressBarFill, { width: `${opnameBarWidth}%` }]}
+                      />
+                    </View>
+                    <Text style={styles.progressPercentText}>{opnamePercent}%</Text>
+                  </View>
+                </Pressable>
+              ) : null}
 
-            {/* Maintenance / Log Book */}
-            <Pressable
-              style={({ pressed }) => [styles.metricCard, pressed && styles.cardPressed]}
-              onPress={() => router.push('/log-book')}
-              accessibilityRole="button"
-              accessibilityLabel={`Maintenance, ${summary.totalMaintenance} aset perlu servis atau review. Ketuk untuk membuka Log Book.`}
-            >
-              <View style={styles.metricCardHeader}>
-                <Text style={styles.cardEyebrow}>MAINTENANCE</Text>
-                <View style={styles.logBookBadge}>
-                  <Text style={styles.logBookBadgeText}>Log Book</Text>
-                </View>
-              </View>
-
-              <View style={styles.metricBody}>
-                <Text
-                  style={[
-                    styles.maintenanceValue,
-                    summary.totalMaintenance === 0 && styles.maintenanceValueCalm,
-                  ]}
+              {/* Maintenance / Log Book */}
+              {canViewMaintenance ? (
+                <Pressable
+                  style={({ pressed }) => [styles.metricCard, pressed && styles.cardPressed]}
+                  onPress={() => router.push('/log-book')}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Maintenance, ${summary.totalMaintenance} aset perlu servis atau review. Ketuk untuk membuka Log Book.`}
                 >
-                  {summary.totalMaintenance.toLocaleString('id-ID')}
-                </Text>
-                <Text style={styles.metricSubtitle} numberOfLines={1}>
-                  {(summary.activePmSchedules || 0) > 0 || (summary.openCorrectiveTickets || 0) > 0
-                    ? `${summary.activePmSchedules || 0} PM • ${summary.openCorrectiveTickets || 0} CM aktif`
-                    : 'PM & Tiket CM'}
-                </Text>
-              </View>
+                  <View style={styles.metricCardHeader}>
+                    <Text style={styles.cardEyebrow}>MAINTENANCE</Text>
+                    <View style={styles.logBookBadge}>
+                      <Text style={styles.logBookBadgeText}>Log Book</Text>
+                    </View>
+                  </View>
 
-              <View style={styles.metricFooterLink}>
-                <Text style={styles.metricFooterLinkText}>Catatan teknis</Text>
-                <Ionicons
-                  name="chevron-forward"
-                  size={13}
-                  color={PaperTheme.accentColor}
-                />
-              </View>
-            </Pressable>
-          </View>
+                  <View style={styles.metricBody}>
+                    <Text
+                      style={[
+                        styles.maintenanceValue,
+                        summary.totalMaintenance === 0 && styles.maintenanceValueCalm,
+                      ]}
+                    >
+                      {summary.totalMaintenance.toLocaleString('id-ID')}
+                    </Text>
+                    <Text style={styles.metricSubtitle} numberOfLines={1}>
+                      {(summary.activePmSchedules || 0) > 0 ||
+                      (summary.openCorrectiveTickets || 0) > 0 ||
+                      (summary.onHoldTickets || 0) > 0
+                        ? `${summary.activePmSchedules || 0} PM • ${summary.openCorrectiveTickets || 0} CM${
+                            (summary.onHoldTickets || 0) > 0 ? ` • ${summary.onHoldTickets} Hold` : ' aktif'
+                          }`
+                        : 'PM & Tiket CM'}
+                    </Text>
+                  </View>
+
+                  <View style={styles.metricFooterLink}>
+                    <Text style={styles.metricFooterLinkText}>Catatan teknis</Text>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={13}
+                      color={PaperTheme.accentColor}
+                    />
+                  </View>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
         </View>
       )}
 
@@ -848,19 +911,19 @@ export default function BerandaScreen() {
             styles.quickActionItem,
             pressed && styles.buttonPressed,
           ]}
-          onPress={() => router.push('/(main)/stock-opname')}
+          onPress={openScanner}
           accessibilityRole="button"
-          accessibilityLabel="Scan Barcode"
+          accessibilityLabel="Scan QR"
         >
           <View style={[styles.quickActionTile, styles.quickActionTilePrimary]}>
             <Ionicons
-              name="barcode-outline"
+              name="qr-code-outline"
               size={24}
               color={PaperTheme.accentColor}
             />
           </View>
           <Text style={styles.quickActionLabel} numberOfLines={2}>
-            Scan Barcode
+            Scan QR
           </Text>
         </Pressable>
 
@@ -885,47 +948,51 @@ export default function BerandaScreen() {
           </Text>
         </Pressable>
 
-        <Pressable
-          style={({ pressed }) => [
-            styles.quickActionItem,
-            pressed && styles.buttonPressed,
-          ]}
-          onPress={() => router.push('/(main)/stock-opname')}
-          accessibilityRole="button"
-          accessibilityLabel="Stock Opname"
-        >
-          <View style={styles.quickActionTile}>
-            <Ionicons
-              name="clipboard-outline"
-              size={23}
-              color={PaperTheme.textPrimary}
-            />
-          </View>
-          <Text style={styles.quickActionLabel} numberOfLines={2}>
-            Stock Opname
-          </Text>
-        </Pressable>
+        {canViewOpname ? (
+          <Pressable
+            style={({ pressed }) => [
+              styles.quickActionItem,
+              pressed && styles.buttonPressed,
+            ]}
+            onPress={() => router.push('/(main)/stock-opname')}
+            accessibilityRole="button"
+            accessibilityLabel="Stock Opname"
+          >
+            <View style={styles.quickActionTile}>
+              <Ionicons
+                name="clipboard-outline"
+                size={23}
+                color={PaperTheme.textPrimary}
+              />
+            </View>
+            <Text style={styles.quickActionLabel} numberOfLines={2}>
+              Stock Opname
+            </Text>
+          </Pressable>
+        ) : null}
 
-        <Pressable
-          style={({ pressed }) => [
-            styles.quickActionItem,
-            pressed && styles.buttonPressed,
-          ]}
-          onPress={() => router.push('/log-book')}
-          accessibilityRole="button"
-          accessibilityLabel="Log Book"
-        >
-          <View style={styles.quickActionTile}>
-            <Ionicons
-              name="book-outline"
-              size={23}
-              color={PaperTheme.textPrimary}
-            />
-          </View>
-          <Text style={styles.quickActionLabel} numberOfLines={2}>
-            Log Book
-          </Text>
-        </Pressable>
+        {canViewMaintenance ? (
+          <Pressable
+            style={({ pressed }) => [
+              styles.quickActionItem,
+              pressed && styles.buttonPressed,
+            ]}
+            onPress={() => router.push('/log-book')}
+            accessibilityRole="button"
+            accessibilityLabel="Log Book"
+          >
+            <View style={styles.quickActionTile}>
+              <Ionicons
+                name="book-outline"
+                size={23}
+                color={PaperTheme.textPrimary}
+              />
+            </View>
+            <Text style={styles.quickActionLabel} numberOfLines={2}>
+              Log Book
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
 
       {/* 6. Distribusi Kategori (Inset Grouped) */}

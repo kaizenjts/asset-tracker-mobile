@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -18,21 +18,41 @@ import * as SecureStore from 'expo-secure-store';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { Image } from 'expo-image';
 import { API_BASE_URL } from '@/constants/api';
+import { PERMISSIONS } from '@/constants/permissions';
 import { PaperTheme } from '@/constants/theme';
+import { usePermissions } from '@/hooks/use-permissions';
 import { PicPicker } from '@/components/pic-picker';
+import { CalendarScale, MaintenanceCalendar } from '@/components/maintenance-calendar';
+import { PhotoStagePicker } from '@/components/photo-stage-picker';
+import { PhotoGallery } from '@/components/photo-gallery';
 import {
-  completePmSchedule,
+  CalendarEventItem,
+  CalendarMonthSummary,
   fetchActiveUsers,
+  fetchMaintenanceCalendar,
+  fetchMaintenanceCalendarYear,
   fetchPmSchedules,
   formatIntervalLabel,
+  getHoldCategoryLabel,
+  HOLD_CATEGORY_OPTIONS,
+  HoldCategory,
   IntervalUnit,
+  LocalPhotoFile,
+  LogbookPhotoItem,
+  LogbookStatusHistoryItem,
   MaintenanceType,
   PmScheduleItem,
   savePmSchedule,
+  startPmSchedule,
   TicketPriority,
   togglePmSchedule,
 } from '../services/logBookService';
+import {
+  resolveAssetEscalation,
+  ResolvedAssetAccess,
+} from '../services/escalationService';
 
 interface LogBookHeader {
   rowId: string;
@@ -52,6 +72,22 @@ interface LogBookHeader {
   reportedBy?: string;
   reportedDate?: string;
   completedDate?: string;
+  submittedBy?: string;
+  submittedDate?: string;
+  closedBy?: string;
+  closedLevel?: string;
+  closeNotes?: string;
+  rejectionReason?: string;
+  holdCategory?: string;
+  holdReason?: string;
+  estimatedResumeDate?: string;
+  estimatedResumeDateIso?: string;
+  holdStartedAt?: string;
+  holdBy?: string;
+  handlingCycle?: number;
+  submissionRevision?: number;
+  beforePhotoCount?: number;
+  afterPhotoCount?: number;
 }
 
 interface LogBookDetail extends LogBookHeader {
@@ -59,10 +95,21 @@ interface LogBookDetail extends LogBookHeader {
   logMasalah: string;
   perijinanSertifikasi: string;
   catatanTeknis: string;
+  photos?: LogbookPhotoItem[];
+  statusHistory?: LogbookStatusHistoryItem[];
 }
 
 type MaintenanceTab = 'all' | 'preventive' | 'corrective';
-type DueFilter = 'all' | 'urgent' | 'upcoming';
+type DueFilter = 'all' | 'urgent' | 'upcoming' | 'on_hold';
+type ViewMode = 'list' | 'calendar';
+
+const getTodayIsoLocal = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
 
 const PRIORITY_OPTIONS: TicketPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 const INTERVAL_UNITS: Array<{ value: IntervalUnit; label: string }> = [
@@ -115,13 +162,57 @@ const getStatusBadgeStyle = (status?: string) => {
   if (s === 'CLOSED' || s === 'SOLVED' || s === 'SELESAI') {
     return { bg: '#E6F6EC', text: '#1A7F37', label: 'CLOSED' };
   }
+  if (s === 'WAITING_APPROVAL') {
+    return { bg: '#F3E8FF', text: '#6B21A8', label: 'MENUNGGU APPROVAL' };
+  }
+  if (s === 'ON_HOLD') {
+    return { bg: '#FEF3C7', text: '#B45309', label: 'ON HOLD' };
+  }
   if (s === 'IN_PROGRESS') {
     return { bg: '#EBF3FB', text: '#0969DA', label: 'IN PROGRESS' };
   }
   return { bg: '#FFF8C5', text: '#9A6700', label: 'OPEN' };
 };
 
-export default function LogBookScreen() {
+const getHistoryActionMeta = (action: string) => {
+  switch (action.toUpperCase()) {
+    case 'CREATE':
+      return { label: 'Tiket Dibuat', dotColor: '#9A6700' };
+    case 'START_WORK':
+      return { label: 'Mulai Kerjakan', dotColor: '#0969DA' };
+    case 'START_PM':
+      return { label: 'PM Dimulai', dotColor: '#0969DA' };
+    case 'HOLD':
+      return { label: 'Ditunda (On Hold)', dotColor: '#D97706' };
+    case 'RESUME':
+      return { label: 'Dilanjutkan (Resume)', dotColor: '#0969DA' };
+    case 'SUBMIT_CLOSE':
+      return { label: 'Diajukan Tutup', dotColor: '#6B21A8' };
+    case 'APPROVE_CLOSE':
+      return { label: 'Disetujui & Ditutup', dotColor: '#1A7F37' };
+    case 'DIRECT_CLOSE':
+      return { label: 'Ditutup Langsung', dotColor: '#1A7F37' };
+    case 'REJECT':
+      return { label: 'Dikembalikan (Reject)', dotColor: '#CF222E' };
+    case 'REOPEN':
+      return { label: 'Dibuka Kembali', dotColor: '#9A6700' };
+    default:
+      return { label: action, dotColor: PaperTheme.textSecondary };
+  }
+};
+
+const computeHoldDurationDays = (holdStartedAt?: string): number | null => {
+  if (!holdStartedAt) return null;
+  const isoDate = holdStartedAt.trim().slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) return null;
+  const startUtc = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const now = new Date();
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.max(0, Math.round((todayUtc - startUtc) / 86_400_000));
+};
+
+export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab?: boolean } = {}) {
   const insets = useSafeAreaInsets();
   const {
     rowId,
@@ -130,6 +221,7 @@ export default function LogBookScreen() {
     filter: initialFilter,
     tab: initialTab,
     action: initialAction,
+    view: initialView,
   } = useLocalSearchParams<{
     rowId?: string;
     assetId?: string;
@@ -137,9 +229,33 @@ export default function LogBookScreen() {
     filter?: string;
     tab?: string;
     action?: string;
+    view?: string;
   }>();
 
   const isGlobalMode = !assetId && !rowId;
+
+  const { can } = usePermissions();
+  const canViewMaintenance = can(PERMISSIONS.MAINTENANCE_VIEW);
+  const canCreateMaintenance = can(PERMISSIONS.MAINTENANCE_CREATE);
+  const canExecuteMaintenance = can(PERMISSIONS.MAINTENANCE_EXECUTE);
+  const canHoldMaintenance = can(PERMISSIONS.MAINTENANCE_HOLD);
+  const canApproveMaintenance = can(PERMISSIONS.MAINTENANCE_APPROVE);
+  const canCloseMaintenance = can(PERMISSIONS.MAINTENANCE_CLOSE);
+  const canReopenMaintenance = can(PERMISSIONS.MAINTENANCE_REOPEN);
+  const canManageSchedule = can(PERMISSIONS.MAINTENANCE_SCHEDULE_MANAGE);
+
+  const [viewMode, setViewMode] = useState<ViewMode>(
+    initialView === 'calendar' ? 'calendar' : 'list',
+  );
+  const [calendarScale, setCalendarScale] = useState<CalendarScale>('month');
+  const [calendarYear, setCalendarYear] = useState(() => new Date().getFullYear());
+  const [calendarMonth, setCalendarMonth] = useState(() => new Date().getMonth() + 1);
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState(() => getTodayIsoLocal());
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEventItem[]>([]);
+  const [calendarYearMonths, setCalendarYearMonths] = useState<CalendarMonthSummary[]>([]);
+  const [calendarNearestPrevDate, setCalendarNearestPrevDate] = useState<string | null>(null);
+  const [calendarNearestNextDate, setCalendarNearestNextDate] = useState<string | null>(null);
+  const [isCalendarLoading, setIsCalendarLoading] = useState(false);
 
   const [activeTab, setActiveTab] = useState<MaintenanceTab>(
     initialTab === 'preventive'
@@ -153,9 +269,12 @@ export default function LogBookScreen() {
       ? 'urgent'
       : initialFilter === 'upcoming'
         ? 'upcoming'
-        : 'all',
+        : initialFilter === 'on_hold'
+          ? 'on_hold'
+          : 'all',
   );
 
+  const [authToken, setAuthToken] = useState('');
   const [currentUserId, setCurrentUserId] = useState('');
   const [activeUsers, setActiveUsers] = useState<string[]>([]);
   const [schedules, setSchedules] = useState<PmScheduleItem[]>([]);
@@ -165,8 +284,10 @@ export default function LogBookScreen() {
 
   // Detail modal
   const [selectedDetail, setSelectedDetail] = useState<LogBookDetail | null>(null);
+  const [detailAccess, setDetailAccess] = useState<ResolvedAssetAccess | null>(null);
   const [isDetailModalVisible, setIsDetailModalVisible] = useState(false);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
+  const [previewPhoto, setPreviewPhoto] = useState<LogbookPhotoItem | null>(null);
 
   // PM Schedule Create / Edit Modal
   const [isPmModalVisible, setIsPmModalVisible] = useState(false);
@@ -181,15 +302,13 @@ export default function LogBookScreen() {
   const [showPmDatePicker, setShowPmDatePicker] = useState(false);
   const [pmPickerDate, setPmPickerDate] = useState(new Date());
 
-  // Complete PM Modal (Execute 1 cycle + backup PIC)
-  const [isCompletePmVisible, setIsCompletePmVisible] = useState(false);
-  const [isCompletingPm, setIsCompletingPm] = useState(false);
-  const [completingSchedule, setCompletingSchedule] = useState<PmScheduleItem | null>(null);
-  const [completeHasil, setCompleteHasil] = useState('');
-  const [completeLogMasalah, setCompleteLogMasalah] = useState('');
-  const [completeSertifikasi, setCompleteSertifikasi] = useState('');
-  const [completeCatatan, setCompleteCatatan] = useState('');
-  const [completePic, setCompletePic] = useState('');
+  // Start PM Modal (2-step PM lifecycle: Photo Before -> IN_PROGRESS)
+  const [isStartPmVisible, setIsStartPmVisible] = useState(false);
+  const [isStartingPm, setIsStartingPm] = useState(false);
+  const [startingSchedule, setStartingSchedule] = useState<PmScheduleItem | null>(null);
+  const [startPmPic, setStartPmPic] = useState('');
+  const [startPmCatatan, setStartPmCatatan] = useState('');
+  const [startPmPhotos, setStartPmPhotos] = useState<LocalPhotoFile[]>([]);
 
   // Corrective Ticket Create / Edit Modal
   const [isCmModalVisible, setIsCmModalVisible] = useState(false);
@@ -204,15 +323,37 @@ export default function LogBookScreen() {
   const [cmHasilPemeriksaan, setCmHasilPemeriksaan] = useState('');
   const [cmCatatanTeknis, setCmCatatanTeknis] = useState('');
 
-  // Solve Corrective Ticket Modal (CLOSED)
-  const [isSolveCmVisible, setIsSolveCmVisible] = useState(false);
+  // Detail modal inner view mode (avoids stacking multiple native Modals on iOS/Android)
+  const [detailModalMode, setDetailModalMode] = useState<
+    'detail' | 'startWork' | 'hold' | 'resume' | 'solve' | 'reject'
+  >('detail');
+  const pendingOpenCmModalRef = useRef(false);
+
+  // Hold (IN_PROGRESS -> ON_HOLD) form state
+  const [holdCategory, setHoldCategory] = useState<HoldCategory>('WAITING_PARTS');
+  const [holdReason, setHoldReason] = useState('');
+  const [holdEstDate, setHoldEstDate] = useState('');
+  const [holdPickerDate, setHoldPickerDate] = useState(new Date());
+  const [showHoldDatePicker, setShowHoldDatePicker] = useState(false);
+  const [isHolding, setIsHolding] = useState(false);
+
+  // Resume (ON_HOLD -> IN_PROGRESS) form state
+  const [resumeNotes, setResumeNotes] = useState('');
+  const [isResuming, setIsResuming] = useState(false);
+
+  // Submit Approval / Close Ticket form state (CM & PM)
+  const [solveMode, setSolveMode] = useState<'SUBMIT' | 'CLOSE'>('SUBMIT');
   const [isSubmittingSolve, setIsSubmittingSolve] = useState(false);
   const [solveHasil, setSolveHasil] = useState('');
   const [solveCatatan, setSolveCatatan] = useState('');
   const [solvePic, setSolvePic] = useState('');
+  const [solveCloseNotes, setSolveCloseNotes] = useState('');
 
-  // Start Work (IN_PROGRESS) Modal for CM
-  const [isStartWorkVisible, setIsStartWorkVisible] = useState(false);
+  // Reject Approval form state (Level 2+ / Admin -> IN_PROGRESS)
+  const [rejectReason, setRejectReason] = useState('');
+  const [isRejecting, setIsRejecting] = useState(false);
+
+  // Start Work (IN_PROGRESS) form state for CM
   const [isStartingWork, setIsStartingWork] = useState(false);
   const [startWorkPic, setStartWorkPic] = useState('');
   const [startWorkCatatan, setStartWorkCatatan] = useState('');
@@ -226,6 +367,7 @@ export default function LogBookScreen() {
           Alert.alert('Sesi Habis', 'Silakan login ulang.');
           return;
         }
+        setAuthToken(token);
         const storedUser = await SecureStore.getItemAsync('user_id');
         if (storedUser) setCurrentUserId(storedUser);
 
@@ -291,6 +433,16 @@ export default function LogBookScreen() {
               reportedBy: String(item.reportedBy || ''),
               reportedDate: String(item.reportedDate || ''),
               completedDate: String(item.completedDate || ''),
+              holdCategory: String(item.holdCategory || ''),
+              holdReason: String(item.holdReason || ''),
+              estimatedResumeDate: String(item.estimatedResumeDate || ''),
+              estimatedResumeDateIso: String(item.estimatedResumeDateIso || ''),
+              holdStartedAt: String(item.holdStartedAt || ''),
+              holdBy: String(item.holdBy || ''),
+              handlingCycle: Number(item.handlingCycle) || 1,
+              submissionRevision: Number(item.submissionRevision) || 1,
+              beforePhotoCount: Number(item.beforePhotoCount) || 0,
+              afterPhotoCount: Number(item.afterPhotoCount) || 0,
             }));
           setHeaders(validHeaders);
         } else {
@@ -310,9 +462,49 @@ export default function LogBookScreen() {
     [assetId, isGlobalMode],
   );
 
+  const fetchCalendarData = useCallback(
+    async (
+      year: number,
+      month: number,
+      showLoadingIndicator = true,
+      scale: CalendarScale = calendarScale,
+    ) => {
+      if (showLoadingIndicator) setIsCalendarLoading(true);
+      try {
+        if (scale === 'year') {
+          const res = await fetchMaintenanceCalendarYear(
+            year,
+            isGlobalMode ? undefined : assetId,
+          );
+          setCalendarYearMonths(res.months);
+          setCalendarNearestPrevDate(res.nearestPrevDate ?? null);
+          setCalendarNearestNextDate(res.nearestNextDate ?? null);
+        } else {
+          const res = await fetchMaintenanceCalendar(
+            year,
+            month,
+            isGlobalMode ? undefined : assetId,
+          );
+          setCalendarEvents(res.events);
+          setCalendarNearestPrevDate(res.nearestPrevDate ?? null);
+          setCalendarNearestNextDate(res.nearestNextDate ?? null);
+        }
+      } finally {
+        setIsCalendarLoading(false);
+      }
+    },
+    [assetId, isGlobalMode, calendarScale],
+  );
+
   useEffect(() => {
     fetchAllData();
   }, [fetchAllData]);
+
+  useEffect(() => {
+    if (viewMode === 'calendar') {
+      fetchCalendarData(calendarYear, calendarMonth, true, calendarScale);
+    }
+  }, [viewMode, calendarYear, calendarMonth, calendarScale, fetchCalendarData]);
 
   useEffect(() => {
     if (!isGlobalMode && initialAction === 'new_cm') {
@@ -325,7 +517,10 @@ export default function LogBookScreen() {
   const onRefresh = useCallback(() => {
     setIsRefreshing(true);
     fetchAllData(false);
-  }, [fetchAllData]);
+    if (viewMode === 'calendar') {
+      fetchCalendarData(calendarYear, calendarMonth, false);
+    }
+  }, [fetchAllData, viewMode, fetchCalendarData, calendarYear, calendarMonth]);
 
   // Counts
   const activeSchedules = useMemo(
@@ -350,11 +545,18 @@ export default function LogBookScreen() {
       ).length,
     [headers],
   );
+  const onHoldCount = useMemo(
+    () => headers.filter((h) => (h.status || '').toUpperCase() === 'ON_HOLD').length,
+    [headers],
+  );
 
   const displayedSchedules = useMemo(() => {
     if (activeTab === 'corrective') return [];
     return schedules.filter((s) => {
       if (selectedFilter === 'all') return true;
+      if (selectedFilter === 'on_hold') {
+        return (s.activeStatus || '').toUpperCase() === 'ON_HOLD';
+      }
       if (s.isActive !== 'Y') return false;
       if (selectedFilter === 'urgent') {
         return s.statusDue === 'OVERDUE' || s.statusDue === 'TODAY';
@@ -371,6 +573,9 @@ export default function LogBookScreen() {
       if (activeTab === 'preventive' && h.maintenanceType !== 'PREVENTIVE') return false;
       if (activeTab === 'corrective' && h.maintenanceType !== 'CORRECTIVE') return false;
       if (selectedFilter === 'all') return true;
+      if (selectedFilter === 'on_hold') {
+        return (h.status || '').toUpperCase() === 'ON_HOLD';
+      }
       if (selectedFilter === 'urgent') {
         return h.maintenanceType === 'CORRECTIVE' && !isItemClosed(h.status);
       }
@@ -380,6 +585,134 @@ export default function LogBookScreen() {
       return true;
     });
   }, [headers, activeTab, selectedFilter]);
+
+  const displayedCalendarEvents = useMemo(() => {
+    return calendarEvents.filter((ev) => {
+      if (activeTab === 'preventive' && ev.maintenanceType !== 'PREVENTIVE') return false;
+      if (activeTab === 'corrective' && ev.maintenanceType !== 'CORRECTIVE') return false;
+      return true;
+    });
+  }, [calendarEvents, activeTab]);
+
+  const displayedCalendarYearMonths = useMemo(() => {
+    const base: CalendarMonthSummary[] =
+      calendarYearMonths.length === 12
+        ? calendarYearMonths
+        : Array.from({ length: 12 }, (_, idx) => ({
+            month: idx + 1,
+            historyPm: 0,
+            historyCm: 0,
+            upcomingPm: 0,
+            overduePm: 0,
+            openCm: 0,
+            urgent: 0,
+            total: 0,
+            firstEventDate: null,
+          }));
+
+    if (activeTab === 'all') return base;
+    return base.map((m) => {
+      if (activeTab === 'preventive') {
+        const urgent = m.overduePm;
+        return {
+          ...m,
+          historyCm: 0,
+          openCm: 0,
+          urgent,
+          total: m.historyPm + m.upcomingPm + urgent,
+        };
+      }
+      const urgent = m.openCm;
+      return {
+        ...m,
+        historyPm: 0,
+        upcomingPm: 0,
+        overduePm: 0,
+        urgent,
+        total: m.historyCm + urgent,
+      };
+    });
+  }, [calendarYearMonths, activeTab]);
+
+  const handleChangeCalendarMonth = (
+    nextYear: number,
+    nextMonth: number,
+    focusDate?: string,
+  ) => {
+    setCalendarYear(nextYear);
+    setCalendarMonth(nextMonth);
+    if (focusDate && /^\d{4}-\d{2}-\d{2}$/.test(focusDate)) {
+      setSelectedCalendarDate(focusDate);
+      return;
+    }
+    const todayIso = getTodayIsoLocal();
+    const prefix = `${nextYear}-${String(nextMonth).padStart(2, '0')}-`;
+    setSelectedCalendarDate(todayIso.startsWith(prefix) ? todayIso : `${prefix}01`);
+  };
+
+  const handleChangeCalendarYear = (nextYear: number) => {
+    setCalendarYear(nextYear);
+  };
+
+  const handleJumpToCalendarDate = (isoDate: string) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+    if (!match) return;
+    const targetYear = Number(match[1]);
+    const targetMonth = Number(match[2]);
+    setCalendarScale('month');
+    setCalendarYear(targetYear);
+    setCalendarMonth(targetMonth);
+    setSelectedCalendarDate(isoDate);
+  };
+
+  const handleCalendarLogPress = (ev: CalendarEventItem) => {
+    if (!ev.rowId) return;
+    handleSelectHeader({
+      rowId: ev.rowId,
+      assetId: ev.assetId,
+      descs: ev.descs,
+      noTransaksi: ev.noTransaksi,
+      tglTransaksi: ev.displayDate,
+      jadwalPerawatan: ev.title,
+      hasilPemeriksaan: ev.hasilPemeriksaan,
+      logMasalah: ev.logMasalah,
+      pic: ev.pic,
+      nextMaintenance: ev.nextDueDate || '',
+      status: ev.status,
+      maintenanceType: ev.maintenanceType,
+      scheduleId: ev.scheduleId,
+      priority: ev.priority,
+    });
+  };
+
+  const handleCalendarCompletePmPress = (ev: CalendarEventItem) => {
+    const matched = schedules.find((s) => s.scheduleId === ev.scheduleId);
+    if (matched) {
+      if (matched.activeRowId) {
+        openActivePmDetail(matched);
+      } else {
+        openStartPmModal(matched);
+      }
+      return;
+    }
+    openStartPmModal({
+      scheduleId: ev.scheduleId,
+      assetId: ev.assetId,
+      descs: ev.descs,
+      title: ev.title,
+      intervalValue: ev.intervalValue || 1,
+      intervalUnit: ev.intervalUnit || 'MONTH',
+      nextDueDate: ev.nextDueDate || ev.displayDate,
+      nextDueDateIso: ev.date,
+      lastPerformedDate: ev.lastPerformedDate || '',
+      pic: ev.pic,
+      schedulePic: ev.pic,
+      notes: ev.notes || '',
+      isActive: 'Y',
+      diffDays: ev.diffDays ?? 0,
+      statusDue: ev.statusDue || 'NORMAL',
+    });
+  };
 
   // --- PM SCHEDULE HANDLERS ---
   const openNewPmModal = () => {
@@ -453,6 +786,9 @@ export default function LogBookScreen() {
       Alert.alert('Sukses', res.message);
       setIsPmModalVisible(false);
       fetchAllData(false);
+      if (viewMode === 'calendar') {
+        fetchCalendarData(calendarYear, calendarMonth, false);
+      }
     } else {
       Alert.alert('Gagal', res.message);
     }
@@ -483,42 +819,93 @@ export default function LogBookScreen() {
     );
   };
 
-  const openCompletePmModal = (sched: PmScheduleItem) => {
-    setCompletingSchedule(sched);
-    setCompleteHasil('');
-    setCompleteLogMasalah('');
-    setCompleteSertifikasi('');
-    setCompleteCatatan('');
-    setCompletePic(sched.pic || currentUserId || '');
-    setIsCompletePmVisible(true);
+  const openActivePmDetail = (sched: PmScheduleItem) => {
+    if (!sched.activeRowId) return;
+    handleSelectHeader({
+      rowId: sched.activeRowId,
+      assetId: sched.assetId,
+      descs: sched.descs,
+      noTransaksi: `PM-${sched.activeRowId.padStart(4, '0')}`,
+      tglTransaksi: sched.nextDueDate || '',
+      jadwalPerawatan: sched.title,
+      hasilPemeriksaan: '',
+      pic: sched.pic,
+      nextMaintenance: sched.nextDueDate || '',
+      status: sched.activeStatus || 'IN_PROGRESS',
+      maintenanceType: 'PREVENTIVE',
+      scheduleId: sched.scheduleId,
+    });
   };
 
-  const handleCompletePm = async () => {
-    if (!completingSchedule) return;
-    if (!completeHasil.trim()) {
-      Alert.alert('Perhatian', 'Hasil pemeriksaan wajib diisi.');
+  const openStartPmModal = (sched: PmScheduleItem) => {
+    setStartingSchedule(sched);
+    setStartPmPic(sched.pic || currentUserId || '');
+    setStartPmCatatan(sched.notes || '');
+    setStartPmPhotos([]);
+    setIsStartPmVisible(true);
+  };
+
+  const handleStartPm = async () => {
+    if (!startingSchedule) return;
+    if (startPmPhotos.length < 1) {
+      Alert.alert('Photo Before Wajib', 'Unggah minimal 1 Photo Before sebelum memulai Preventive Maintenance.');
       return;
     }
 
-    setIsCompletingPm(true);
-    const res = await completePmSchedule({
-      scheduleId: completingSchedule.scheduleId,
-      hasilPemeriksaan: completeHasil.trim(),
-      logMasalah: completeLogMasalah.trim(),
-      perijinanSertifikasi: completeSertifikasi.trim(),
-      catatanTeknis: completeCatatan.trim(),
-      pic: completePic,
+    setIsStartingPm(true);
+    const res = await startPmSchedule({
+      scheduleId: startingSchedule.scheduleId,
+      pic: startPmPic,
+      catatanTeknis: startPmCatatan.trim(),
+      files: startPmPhotos,
     });
-    setIsCompletingPm(false);
+    setIsStartingPm(false);
 
     if (res.ok) {
-      Alert.alert(
-        'PM Selesai',
-        `${completingSchedule.title} berhasil dicatat.\n\nJadwal berikutnya otomatis dimajukan ke: ${res.nextDueDate || '-'}`,
-      );
-      setIsCompletePmVisible(false);
-      setCompletingSchedule(null);
+      const createdRowId = res.rowId;
+      const schedCopy = startingSchedule;
+      setIsStartPmVisible(false);
+      setStartingSchedule(null);
+      setStartPmPhotos([]);
       fetchAllData(false);
+      if (viewMode === 'calendar') {
+        fetchCalendarData(calendarYear, calendarMonth, false);
+      }
+      Alert.alert(
+        'PM Dimulai (IN PROGRESS)',
+        `${res.message}\n\nLanjutkan dengan mengunggah Photo After dan Ajukan Tutup setelah pekerjaan selesai.`,
+        createdRowId
+          ? [
+              { text: 'Nanti', style: 'cancel' },
+              {
+                text: 'Buka Detail PM',
+                onPress: () =>
+                  openActivePmDetail({
+                    ...schedCopy,
+                    activeRowId: createdRowId,
+                    activeStatus: 'IN_PROGRESS',
+                  }),
+              },
+            ]
+          : undefined,
+      );
+    } else if (res.activeRowId) {
+      const activeId = res.activeRowId;
+      const schedCopy = startingSchedule;
+      setIsStartPmVisible(false);
+      setStartingSchedule(null);
+      Alert.alert('Penanganan Aktif Sudah Ada', res.message, [
+        { text: 'Tutup', style: 'cancel' },
+        {
+          text: 'Lihat Penanganan Aktif',
+          onPress: () =>
+            openActivePmDetail({
+              ...schedCopy,
+              activeRowId: activeId,
+              activeStatus: 'IN_PROGRESS',
+            }),
+        },
+      ]);
     } else {
       Alert.alert('Gagal', res.message);
     }
@@ -538,6 +925,12 @@ export default function LogBookScreen() {
     setIsCmModalVisible(true);
   };
 
+  const closeDetailModal = () => {
+    setPreviewPhoto(null);
+    setDetailModalMode('detail');
+    setIsDetailModalVisible(false);
+  };
+
   const openEditLogModal = (detail: LogBookDetail) => {
     setEditingRowId(detail.rowId);
     setEditingType(detail.maintenanceType || 'PREVENTIVE');
@@ -552,8 +945,17 @@ export default function LogBookScreen() {
     setCmLogMasalah(detail.logMasalah && detail.logMasalah !== '-' ? detail.logMasalah : '');
     setCmHasilPemeriksaan(detail.hasilPemeriksaan || '');
     setCmCatatanTeknis(detail.catatanTeknis && detail.catatanTeknis !== '-' ? detail.catatanTeknis : '');
+    pendingOpenCmModalRef.current = true;
+    setDetailModalMode('detail');
     setIsDetailModalVisible(false);
-    setIsCmModalVisible(true);
+    if (Platform.OS !== 'ios') {
+      setTimeout(() => {
+        if (pendingOpenCmModalRef.current) {
+          pendingOpenCmModalRef.current = false;
+          setIsCmModalVisible(true);
+        }
+      }, 150);
+    }
   };
 
   const handleSaveCmOrLog = async () => {
@@ -595,7 +997,9 @@ export default function LogBookScreen() {
       formData.append('catatanTeknis', cmCatatanTeknis.trim());
       formData.append('nextMaintenance', '');
       formData.append('pic', cmPic);
-      formData.append('status', editingStatus || 'OPEN');
+      if (!editingRowId) {
+        formData.append('status', editingStatus || 'OPEN');
+      }
       if (editingType === 'CORRECTIVE') {
         formData.append('priority', cmPriority);
       }
@@ -620,6 +1024,9 @@ export default function LogBookScreen() {
         );
         setIsCmModalVisible(false);
         fetchAllData(false);
+        if (viewMode === 'calendar') {
+          fetchCalendarData(calendarYear, calendarMonth, false);
+        }
       } else {
         Alert.alert('Gagal', first?.message || 'Gagal menyimpan data.');
       }
@@ -631,21 +1038,29 @@ export default function LogBookScreen() {
   };
 
   const handleSelectHeader = async (headerItem: LogBookHeader) => {
+    setPreviewPhoto(null);
+    setDetailModalMode('detail');
     setIsDetailModalVisible(true);
     setIsDetailLoading(true);
+    setDetailAccess(null);
     try {
       const token = await SecureStore.getItemAsync('user_token');
       if (!token) {
         setIsDetailLoading(false);
         return;
       }
+      setAuthToken(token);
       const formData = new FormData();
       formData.append('rowId', headerItem.rowId || '');
-      const response = await fetch(`${API_BASE_URL}/readlogbookdetail`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
-      });
+      const [response, access] = await Promise.all([
+        fetch(`${API_BASE_URL}/readlogbookdetail`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData,
+        }),
+        resolveAssetEscalation(headerItem.assetId),
+      ]);
+      setDetailAccess(access);
       const data = await response.json().catch(() => null);
       if (Array.isArray(data) && data.length > 0) {
         const d = data[0];
@@ -657,6 +1072,18 @@ export default function LogBookScreen() {
               ? 'CORRECTIVE'
               : 'PREVENTIVE',
           status: d.status || headerItem.status || 'OPEN',
+          holdCategory: String(d.holdCategory || ''),
+          holdReason: String(d.holdReason || ''),
+          estimatedResumeDate: String(d.estimatedResumeDate || ''),
+          estimatedResumeDateIso: String(d.estimatedResumeDateIso || ''),
+          holdStartedAt: String(d.holdStartedAt || ''),
+          holdBy: String(d.holdBy || ''),
+          handlingCycle: Number(d.handlingCycle) || 1,
+          submissionRevision: Number(d.submissionRevision) || 1,
+          beforePhotoCount: Number(d.beforePhotoCount) || 0,
+          afterPhotoCount: Number(d.afterPhotoCount) || 0,
+          photos: Array.isArray(d.photos) ? d.photos : [],
+          statusHistory: Array.isArray(d.statusHistory) ? d.statusHistory : [],
         });
       } else {
         setSelectedDetail({
@@ -665,6 +1092,7 @@ export default function LogBookScreen() {
           logMasalah: headerItem.logMasalah || '-',
           perijinanSertifikasi: '-',
           catatanTeknis: '-',
+          photos: [],
         });
       }
     } catch {
@@ -674,78 +1102,83 @@ export default function LogBookScreen() {
         logMasalah: headerItem.logMasalah || '-',
         perijinanSertifikasi: '-',
         catatanTeknis: '-',
+        photos: [],
       });
     } finally {
       setIsDetailLoading(false);
     }
   };
 
+  const currentDetailCycle = selectedDetail?.handlingCycle || 1;
+  const currentDetailRevision = selectedDetail?.submissionRevision || 1;
+
+  const currentCycleBeforePhotos = useMemo(() => {
+    const all = selectedDetail?.photos || [];
+    return all.filter((p) => p.phase === 'BEFORE' && p.cycleNo === currentDetailCycle);
+  }, [selectedDetail?.photos, currentDetailCycle]);
+
+  const currentSlotAfterPhotos = useMemo(() => {
+    const all = selectedDetail?.photos || [];
+    return all.filter(
+      (p) =>
+        p.phase === 'AFTER' &&
+        p.cycleNo === currentDetailCycle &&
+        p.revisionNo === currentDetailRevision,
+    );
+  }, [selectedDetail?.photos, currentDetailCycle, currentDetailRevision]);
+
+  const handleUpdateSlotPhotos = (phase: 'BEFORE' | 'AFTER', nextSlotPhotos: LogbookPhotoItem[]) => {
+    setSelectedDetail((prev) => {
+      if (!prev) return prev;
+      const cycle = prev.handlingCycle || 1;
+      const rev = prev.submissionRevision || 1;
+      const others = (prev.photos || []).filter((p) => {
+        if (phase === 'BEFORE') {
+          return !(p.phase === 'BEFORE' && p.cycleNo === cycle);
+        }
+        return !(p.phase === 'AFTER' && p.cycleNo === cycle && p.revisionNo === rev);
+      });
+      const merged = [...others, ...nextSlotPhotos];
+      return {
+        ...prev,
+        photos: merged,
+        beforePhotoCount: merged.filter((p) => p.phase === 'BEFORE').length,
+        afterPhotoCount: merged.filter((p) => p.phase === 'AFTER').length,
+      };
+    });
+  };
+
   const openStartWorkModal = (detail: LogBookDetail) => {
     setStartWorkPic(detail.pic && detail.pic !== 'Umum' ? detail.pic : currentUserId);
     setStartWorkCatatan(detail.catatanTeknis && detail.catatanTeknis !== '-' ? detail.catatanTeknis : '');
-    setIsStartWorkVisible(true);
+    setDetailModalMode('startWork');
   };
 
-  const handleStartWork = async () => {
-    if (!selectedDetail) return;
-    setIsStartingWork(true);
-    try {
-      const token = await SecureStore.getItemAsync('user_token');
-      if (!token) return;
-      const formData = new FormData();
-      formData.append('rowId', selectedDetail.rowId);
-      formData.append('assetId', selectedDetail.assetId);
-      formData.append('maintenanceType', 'CORRECTIVE');
-      formData.append('jadwalPerawatan', selectedDetail.jadwalPerawatan || '');
-      formData.append('hasilPemeriksaan', selectedDetail.hasilPemeriksaan || 'Sedang dikerjakan teknisi');
-      formData.append('logMasalah', selectedDetail.logMasalah || '');
-      formData.append('perijinanSertifikasi', selectedDetail.perijinanSertifikasi || '');
-      formData.append('catatanTeknis', startWorkCatatan.trim());
-      formData.append('nextMaintenance', '');
-      formData.append('pic', startWorkPic || selectedDetail.pic || '');
-      formData.append('priority', selectedDetail.priority || 'MEDIUM');
-      formData.append('status', 'IN_PROGRESS');
+  const openHoldModal = () => {
+    setHoldCategory('WAITING_PARTS');
+    setHoldReason('');
+    setHoldEstDate('');
+    setHoldPickerDate(new Date());
+    setShowHoldDatePicker(false);
+    setDetailModalMode('hold');
+  };
 
-      const response = await fetch(`${API_BASE_URL}/savelogbook`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
-      });
-      if (!response.ok) throw new Error(`Status ${response.status}`);
-
-      Alert.alert(
-        'Status Diperbarui',
-        `Tiket "${selectedDetail.jadwalPerawatan || 'Corrective'}" sekarang berstatus IN PROGRESS.`,
-      );
-      setIsStartWorkVisible(false);
-      setIsDetailModalVisible(false);
-      fetchAllData(false);
-    } catch (err: any) {
-      Alert.alert('Gagal', err?.message || 'Gagal memperbarui status.');
-    } finally {
-      setIsStartingWork(false);
+  const handleHoldDateChange = (event: DateTimePickerEvent, selectedDate?: Date) => {
+    setShowHoldDatePicker(false);
+    if (event.type === 'set' && selectedDate) {
+      setHoldPickerDate(selectedDate);
+      setHoldEstDate(formatDateDMY(selectedDate));
     }
   };
 
-  const openSolveCmModal = (detail: LogBookDetail) => {
-    setSolveHasil(
-      detail.hasilPemeriksaan && detail.hasilPemeriksaan !== 'Menunggu pemeriksaan teknisi'
-        ? detail.hasilPemeriksaan
-        : '',
-    );
-    setSolveCatatan(detail.catatanTeknis && detail.catatanTeknis !== '-' ? detail.catatanTeknis : '');
-    setSolvePic(detail.pic && detail.pic !== 'Umum' ? detail.pic : currentUserId);
-    setIsSolveCmVisible(true);
-  };
-
-  const handleSolveCm = async () => {
+  const handleHoldSubmit = async () => {
     if (!selectedDetail) return;
-    if (!solveHasil.trim()) {
-      Alert.alert('Perhatian', 'Hasil perbaikan wajib diisi.');
+    if (!holdReason.trim()) {
+      Alert.alert('Perhatian', 'Alasan hold wajib diisi.');
       return;
     }
 
-    setIsSubmittingSolve(true);
+    setIsHolding(true);
     try {
       const token = await SecureStore.getItemAsync('user_token');
       if (!token) return;
@@ -755,34 +1188,315 @@ export default function LogBookScreen() {
       formData.append('assetId', selectedDetail.assetId);
       formData.append('maintenanceType', selectedDetail.maintenanceType || 'CORRECTIVE');
       formData.append('jadwalPerawatan', selectedDetail.jadwalPerawatan || '');
-      formData.append('hasilPemeriksaan', solveHasil.trim());
+      formData.append('hasilPemeriksaan', selectedDetail.hasilPemeriksaan || '');
       formData.append('logMasalah', selectedDetail.logMasalah || '');
       formData.append('perijinanSertifikasi', selectedDetail.perijinanSertifikasi || '');
-      formData.append('catatanTeknis', solveCatatan.trim());
-      formData.append('nextMaintenance', '');
-      formData.append('pic', solvePic || selectedDetail.pic || '');
+      formData.append('catatanTeknis', selectedDetail.catatanTeknis || '');
+      formData.append('nextMaintenance', selectedDetail.nextMaintenance || '');
+      formData.append('pic', selectedDetail.pic || '');
       if (selectedDetail.priority) formData.append('priority', selectedDetail.priority);
-      formData.append('status', 'CLOSED');
+      formData.append('status', 'ON_HOLD');
+      formData.append('holdCategory', holdCategory);
+      formData.append('holdReason', holdReason.trim());
+      if (holdEstDate.trim()) {
+        formData.append('estimatedResumeDate', normalizeDateToISO(holdEstDate));
+      }
 
       const response = await fetch(`${API_BASE_URL}/savelogbook`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
         body: formData,
       });
-      if (!response.ok) throw new Error(`Status ${response.status}`);
+      const result = await response.json().catch(() => null);
+      const first = Array.isArray(result) ? result[0] : result;
+      if (!response.ok || first?.status === 'error') {
+        throw new Error(first?.message || `Status ${response.status}`);
+      }
 
       Alert.alert(
-        'Tiket Selesai',
-        `Tiket "${selectedDetail.jadwalPerawatan || 'Corrective'}" berhasil ditutup (CLOSED).`,
+        'Status Diperbarui (ON HOLD)',
+        `Pekerjaan "${selectedDetail.jadwalPerawatan || 'Maintenance'}" ditunda (${getHoldCategoryLabel(holdCategory)}).`,
       );
-      setIsSolveCmVisible(false);
+      setDetailModalMode('detail');
       setIsDetailModalVisible(false);
       setSelectedDetail(null);
       fetchAllData(false);
+      if (viewMode === 'calendar') {
+        fetchCalendarData(calendarYear, calendarMonth, false);
+      }
     } catch (err: any) {
-      Alert.alert('Gagal', err?.message || 'Gagal menyelesaikan tiket.');
+      Alert.alert('Gagal', err?.message || 'Gagal menunda pekerjaan.');
+    } finally {
+      setIsHolding(false);
+    }
+  };
+
+  const openResumeModal = () => {
+    setResumeNotes('');
+    setDetailModalMode('resume');
+  };
+
+  const handleResumeSubmit = async () => {
+    if (!selectedDetail) return;
+
+    setIsResuming(true);
+    try {
+      const token = await SecureStore.getItemAsync('user_token');
+      if (!token) return;
+
+      const formData = new FormData();
+      formData.append('rowId', selectedDetail.rowId);
+      formData.append('assetId', selectedDetail.assetId);
+      formData.append('maintenanceType', selectedDetail.maintenanceType || 'CORRECTIVE');
+      formData.append('jadwalPerawatan', selectedDetail.jadwalPerawatan || '');
+      formData.append('hasilPemeriksaan', selectedDetail.hasilPemeriksaan || '');
+      formData.append('logMasalah', selectedDetail.logMasalah || '');
+      formData.append('perijinanSertifikasi', selectedDetail.perijinanSertifikasi || '');
+      formData.append('catatanTeknis', selectedDetail.catatanTeknis || '');
+      formData.append('nextMaintenance', selectedDetail.nextMaintenance || '');
+      formData.append('pic', selectedDetail.pic || '');
+      if (selectedDetail.priority) formData.append('priority', selectedDetail.priority);
+      formData.append('status', 'IN_PROGRESS');
+      if (resumeNotes.trim()) {
+        formData.append('resumeNotes', resumeNotes.trim());
+      }
+
+      const response = await fetch(`${API_BASE_URL}/savelogbook`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const result = await response.json().catch(() => null);
+      const first = Array.isArray(result) ? result[0] : result;
+      if (!response.ok || first?.status === 'error') {
+        throw new Error(first?.message || `Status ${response.status}`);
+      }
+
+      Alert.alert(
+        'Pekerjaan Dilanjutkan',
+        `Status "${selectedDetail.jadwalPerawatan || 'Maintenance'}" kembali ke IN PROGRESS.`,
+      );
+      setDetailModalMode('detail');
+      setIsDetailModalVisible(false);
+      setSelectedDetail(null);
+      fetchAllData(false);
+      if (viewMode === 'calendar') {
+        fetchCalendarData(calendarYear, calendarMonth, false);
+      }
+    } catch (err: any) {
+      Alert.alert('Gagal', err?.message || 'Gagal melanjutkan pekerjaan.');
+    } finally {
+      setIsResuming(false);
+    }
+  };
+
+  const handleStartWork = async () => {
+    if (!selectedDetail) return;
+    if (currentCycleBeforePhotos.length < 1) {
+      Alert.alert(
+        'Photo Before Wajib',
+        'Unggah minimal 1 Photo Before sebelum memulai penanganan tiket.',
+      );
+      return;
+    }
+    setIsStartingWork(true);
+    try {
+      const token = await SecureStore.getItemAsync('user_token');
+      if (!token) return;
+      const formData = new FormData();
+      formData.append('rowId', selectedDetail.rowId);
+      formData.append('assetId', selectedDetail.assetId);
+      formData.append('maintenanceType', selectedDetail.maintenanceType || 'CORRECTIVE');
+      formData.append('jadwalPerawatan', selectedDetail.jadwalPerawatan || '');
+      formData.append('hasilPemeriksaan', selectedDetail.hasilPemeriksaan || 'Sedang dikerjakan teknisi');
+      formData.append('logMasalah', selectedDetail.logMasalah || '');
+      formData.append('perijinanSertifikasi', selectedDetail.perijinanSertifikasi || '');
+      formData.append('catatanTeknis', startWorkCatatan.trim());
+      formData.append('nextMaintenance', '');
+      formData.append('pic', startWorkPic || selectedDetail.pic || '');
+      if (selectedDetail.priority) formData.append('priority', selectedDetail.priority);
+      formData.append('status', 'IN_PROGRESS');
+
+      const response = await fetch(`${API_BASE_URL}/savelogbook`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const result = await response.json().catch(() => null);
+      const first = Array.isArray(result) ? result[0] : result;
+      if (!response.ok || first?.status === 'error') {
+        throw new Error(first?.message || `Status ${response.status}`);
+      }
+
+      Alert.alert(
+        'Status Diperbarui',
+        `Tiket "${selectedDetail.jadwalPerawatan || 'Corrective'}" sekarang berstatus IN PROGRESS.`,
+      );
+      setDetailModalMode('detail');
+      setIsDetailModalVisible(false);
+      setSelectedDetail(null);
+      fetchAllData(false);
+      if (viewMode === 'calendar') {
+        fetchCalendarData(calendarYear, calendarMonth, false);
+      }
+    } catch (err: any) {
+      Alert.alert('Gagal', err?.message || 'Gagal memperbarui status.');
+    } finally {
+      setIsStartingWork(false);
+    }
+  };
+
+  const openSolveCmModal = (detail: LogBookDetail, mode: 'SUBMIT' | 'CLOSE' = 'SUBMIT') => {
+    setSolveMode(mode);
+    setSolveHasil(
+      detail.hasilPemeriksaan && detail.hasilPemeriksaan !== 'Menunggu pemeriksaan teknisi'
+        ? detail.hasilPemeriksaan
+        : '',
+    );
+    setSolveCatatan(detail.catatanTeknis && detail.catatanTeknis !== '-' ? detail.catatanTeknis : '');
+    setSolvePic(detail.pic && detail.pic !== 'Umum' ? detail.pic : currentUserId);
+    setSolveCloseNotes('');
+    setDetailModalMode('solve');
+  };
+
+  const handleSolveCm = async () => {
+    if (!selectedDetail) return;
+    const currentStatusUpper = (selectedDetail.status || 'OPEN').toUpperCase();
+
+    if (solveMode === 'SUBMIT' && !solveHasil.trim()) {
+      Alert.alert('Perhatian', 'Hasil pemeriksaan / perbaikan wajib diisi.');
+      return;
+    }
+    if (solveMode === 'CLOSE' && !solveCloseNotes.trim()) {
+      Alert.alert('Perhatian', 'Catatan penutupan wajib diisi saat menutup tiket.');
+      return;
+    }
+    if (currentStatusUpper === 'OPEN' && solveMode === 'CLOSE') {
+      if (currentCycleBeforePhotos.length < 1 || currentSlotAfterPhotos.length < 1) {
+        Alert.alert(
+          'Foto Wajib',
+          'Menutup langsung dari status OPEN memerlukan minimal 1 Photo Before dan 1 Photo After.',
+        );
+        return;
+      }
+    } else if (currentStatusUpper === 'IN_PROGRESS') {
+      if (currentSlotAfterPhotos.length < 1) {
+        Alert.alert(
+          'Photo After Wajib',
+          'Unggah minimal 1 Photo After sebelum mengajukan penutupan atau menutup tiket.',
+        );
+        return;
+      }
+    }
+
+    setIsSubmittingSolve(true);
+    try {
+      const token = await SecureStore.getItemAsync('user_token');
+      if (!token) return;
+
+      const targetStatus = solveMode === 'CLOSE' ? 'CLOSED' : 'WAITING_APPROVAL';
+      const formData = new FormData();
+      formData.append('rowId', selectedDetail.rowId);
+      formData.append('assetId', selectedDetail.assetId);
+      formData.append('maintenanceType', selectedDetail.maintenanceType || 'CORRECTIVE');
+      formData.append('jadwalPerawatan', selectedDetail.jadwalPerawatan || '');
+      formData.append(
+        'hasilPemeriksaan',
+        solveHasil.trim() || selectedDetail.hasilPemeriksaan || '',
+      );
+      formData.append('logMasalah', selectedDetail.logMasalah || '');
+      formData.append('perijinanSertifikasi', selectedDetail.perijinanSertifikasi || '');
+      formData.append('catatanTeknis', solveCatatan.trim());
+      formData.append('nextMaintenance', selectedDetail.nextMaintenance || '');
+      formData.append('pic', solvePic || selectedDetail.pic || '');
+      if (selectedDetail.priority) formData.append('priority', selectedDetail.priority);
+      formData.append('status', targetStatus);
+      if (solveMode === 'CLOSE') {
+        formData.append('closeNotes', solveCloseNotes.trim());
+      }
+
+      const response = await fetch(`${API_BASE_URL}/savelogbook`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const result = await response.json().catch(() => null);
+      const first = Array.isArray(result) ? result[0] : result;
+      if (!response.ok || first?.status === 'error') {
+        throw new Error(first?.message || `Status ${response.status}`);
+      }
+
+      Alert.alert(
+        solveMode === 'CLOSE' ? 'Tiket Ditutup (CLOSED)' : 'Diajukan untuk Approval',
+        solveMode === 'CLOSE'
+          ? `Tiket "${selectedDetail.jadwalPerawatan || 'Maintenance'}" berhasil ditutup.`
+          : `Tiket "${selectedDetail.jadwalPerawatan || 'Maintenance'}" telah diajukan ke Level 2+ / Admin untuk ditutup.`,
+      );
+      setDetailModalMode('detail');
+      setIsDetailModalVisible(false);
+      setSelectedDetail(null);
+      fetchAllData(false);
+      if (viewMode === 'calendar') {
+        fetchCalendarData(calendarYear, calendarMonth, false);
+      }
+    } catch (err: any) {
+      Alert.alert('Gagal', err?.message || 'Gagal memperbarui status tiket.');
     } finally {
       setIsSubmittingSolve(false);
+    }
+  };
+
+  const handleRejectApproval = async () => {
+    if (!selectedDetail) return;
+    if (!rejectReason.trim()) {
+      Alert.alert('Perhatian', 'Alasan pengembalian wajib diisi.');
+      return;
+    }
+
+    setIsRejecting(true);
+    try {
+      const token = await SecureStore.getItemAsync('user_token');
+      if (!token) return;
+
+      const formData = new FormData();
+      formData.append('rowId', selectedDetail.rowId);
+      formData.append('assetId', selectedDetail.assetId);
+      formData.append('maintenanceType', selectedDetail.maintenanceType || 'CORRECTIVE');
+      formData.append('jadwalPerawatan', selectedDetail.jadwalPerawatan || '');
+      formData.append('hasilPemeriksaan', selectedDetail.hasilPemeriksaan || '');
+      formData.append('logMasalah', selectedDetail.logMasalah || '');
+      formData.append('perijinanSertifikasi', selectedDetail.perijinanSertifikasi || '');
+      formData.append('catatanTeknis', selectedDetail.catatanTeknis || '');
+      formData.append('nextMaintenance', selectedDetail.nextMaintenance || '');
+      formData.append('pic', selectedDetail.pic || '');
+      if (selectedDetail.priority) formData.append('priority', selectedDetail.priority);
+      formData.append('status', 'IN_PROGRESS');
+      formData.append('rejectionReason', rejectReason.trim());
+
+      const response = await fetch(`${API_BASE_URL}/savelogbook`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const result = await response.json().catch(() => null);
+      const first = Array.isArray(result) ? result[0] : result;
+      if (!response.ok || first?.status === 'error') {
+        throw new Error(first?.message || `Status ${response.status}`);
+      }
+
+      Alert.alert('Dikembalikan', 'Tiket dikembalikan ke status IN PROGRESS untuk ditindaklanjuti.');
+      setDetailModalMode('detail');
+      setRejectReason('');
+      setIsDetailModalVisible(false);
+      setSelectedDetail(null);
+      fetchAllData(false);
+      if (viewMode === 'calendar') {
+        fetchCalendarData(calendarYear, calendarMonth, false);
+      }
+    } catch (err: any) {
+      Alert.alert('Gagal', err?.message || 'Gagal mengembalikan tiket.');
+    } finally {
+      setIsRejecting(false);
     }
   };
 
@@ -821,6 +1535,9 @@ export default function LogBookScreen() {
               Alert.alert('Sukses', 'Tiket telah dibuka kembali (OPEN).');
               setIsDetailModalVisible(false);
               fetchAllData(false);
+              if (viewMode === 'calendar') {
+                fetchCalendarData(calendarYear, calendarMonth, false);
+              }
             } catch (err: any) {
               Alert.alert('Gagal', err?.message || 'Gagal membuka kembali.');
             }
@@ -868,35 +1585,121 @@ export default function LogBookScreen() {
     );
   };
 
+  if (!canViewMaintenance) {
+    return (
+      <View
+        style={[
+          styles.screen,
+          { alignItems: 'center', justifyContent: 'center', padding: 24 },
+        ]}
+      >
+        <Ionicons name="lock-closed-outline" size={44} color={PaperTheme.textMuted} />
+        <Text
+          style={{
+            marginTop: 12,
+            fontSize: 16,
+            fontWeight: '700',
+            color: PaperTheme.textPrimary,
+            textAlign: 'center',
+          }}
+        >
+          Akses Dibatasi
+        </Text>
+        <Text
+          style={{
+            marginTop: 6,
+            fontSize: 13,
+            color: PaperTheme.textSecondary,
+            textAlign: 'center',
+            lineHeight: 19,
+          }}
+        >
+          Akun Anda tidak memiliki izin untuk mengakses menu Maintenance & Log Book.
+        </Text>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.screen}>
-      {/* Top Bar */}
-      <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 16) }]}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()} activeOpacity={0.7}>
-          <Ionicons name="arrow-back" size={24} color={PaperTheme.textPrimary} />
-        </TouchableOpacity>
-        <View style={styles.titleContainer}>
-          <Text style={styles.screenTitle}>Maintenance & Log Book</Text>
-          <Text style={styles.screenSubtitle} numberOfLines={1}>
-            {assetId ? `${assetId}${descs ? ` • ${descs}` : ''}` : 'Jadwal PM & Tiket CM'}
-          </Text>
-        </View>
-        <View style={{ width: 40 }} />
-      </View>
-
-      {/* Asset Mode Action Buttons */}
-      {!isGlobalMode && (
-        <View style={styles.actionRow}>
-          <TouchableOpacity style={styles.pmActionBtn} onPress={openNewPmModal} activeOpacity={0.8}>
-            <Ionicons name="calendar-outline" size={17} color="#FFFFFF" />
-            <Text style={styles.actionBtnText}>+ Jadwal PM</Text>
+      {/* Top Bar (omitted when embedded inside the Maintenance tab, which uses the tab header) */}
+      {!embeddedInTab && (
+        <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 16) }]}>
+          <TouchableOpacity style={styles.backButton} onPress={() => router.back()} activeOpacity={0.7}>
+            <Ionicons name="arrow-back" size={24} color={PaperTheme.textPrimary} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.cmActionBtn} onPress={openNewCmModal} activeOpacity={0.8}>
-            <Ionicons name="warning-outline" size={17} color="#FFFFFF" />
-            <Text style={styles.actionBtnText}>+ Lapor Kerusakan</Text>
-          </TouchableOpacity>
+          <View style={styles.titleContainer}>
+            <Text style={styles.screenTitle}>Maintenance & Log Book</Text>
+            <Text style={styles.screenSubtitle} numberOfLines={1}>
+              {assetId ? `${assetId}${descs ? ` • ${descs}` : ''}` : 'Jadwal PM & Tiket CM'}
+            </Text>
+          </View>
+          <View style={{ width: 40 }} />
         </View>
       )}
+
+      {/* Asset Mode Action Buttons */}
+      {!isGlobalMode && (canManageSchedule || canCreateMaintenance) && (
+        <View style={styles.actionRow}>
+          {canManageSchedule ? (
+            <TouchableOpacity style={styles.pmActionBtn} onPress={openNewPmModal} activeOpacity={0.8}>
+              <Ionicons name="calendar-outline" size={17} color="#FFFFFF" />
+              <Text style={styles.actionBtnText}>+ Jadwal PM</Text>
+            </TouchableOpacity>
+          ) : null}
+          {canCreateMaintenance ? (
+            <TouchableOpacity style={styles.cmActionBtn} onPress={openNewCmModal} activeOpacity={0.8}>
+              <Ionicons name="warning-outline" size={17} color="#FFFFFF" />
+              <Text style={styles.actionBtnText}>+ Lapor Kerusakan</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      )}
+
+      {/* View Mode Toggle: List | Kalender */}
+      <View style={styles.viewToggleRow}>
+        <View style={styles.viewToggleContainer}>
+          <TouchableOpacity
+            style={[styles.viewToggleBtn, viewMode === 'list' && styles.viewToggleBtnActive]}
+            onPress={() => setViewMode('list')}
+            activeOpacity={0.75}
+          >
+            <Ionicons
+              name="list-outline"
+              size={16}
+              color={viewMode === 'list' ? '#FFFFFF' : PaperTheme.textSecondary}
+            />
+            <Text
+              style={[
+                styles.viewToggleText,
+                viewMode === 'list' && styles.viewToggleTextActive,
+              ]}
+            >
+              List
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.viewToggleBtn, viewMode === 'calendar' && styles.viewToggleBtnActive]}
+            onPress={() => setViewMode('calendar')}
+            activeOpacity={0.75}
+          >
+            <Ionicons
+              name="calendar-outline"
+              size={16}
+              color={viewMode === 'calendar' ? '#FFFFFF' : PaperTheme.textSecondary}
+            />
+            <Text
+              style={[
+                styles.viewToggleText,
+                viewMode === 'calendar' && styles.viewToggleTextActive,
+              ]}
+            >
+              Kalender
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
 
       {/* Main Type Tabs: Semua | Preventive | Corrective */}
       <View style={styles.tabsRow}>
@@ -923,51 +1726,70 @@ export default function LogBookScreen() {
         })}
       </View>
 
-      {/* Urgency Filter Chips */}
-      <View style={styles.filterRow}>
-        <TouchableOpacity
-          style={[styles.filterChip, selectedFilter === 'all' && styles.filterChipActive]}
-          onPress={() => setSelectedFilter('all')}
-        >
-          <Text style={[styles.filterChipText, selectedFilter === 'all' && styles.filterChipTextActive]}>
-            Semua
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[
-            styles.filterChip,
-            selectedFilter === 'urgent' && styles.filterChipDanger,
-          ]}
-          onPress={() => setSelectedFilter('urgent')}
-        >
-          <Text
-            style={[
-              styles.filterChipText,
-              selectedFilter === 'urgent' && styles.filterChipTextActive,
-            ]}
+      {/* Urgency Filter Chips (List Mode only) */}
+      {viewMode === 'list' && (
+        <View style={styles.filterRow}>
+          <TouchableOpacity
+            style={[styles.filterChip, selectedFilter === 'all' && styles.filterChipActive]}
+            onPress={() => setSelectedFilter('all')}
           >
-            Mendesak ({urgentScheduleCount + openCmCount})
-          </Text>
-        </TouchableOpacity>
+            <Text style={[styles.filterChipText, selectedFilter === 'all' && styles.filterChipTextActive]}>
+              Semua
+            </Text>
+          </TouchableOpacity>
 
-        <TouchableOpacity
-          style={[
-            styles.filterChip,
-            selectedFilter === 'upcoming' && styles.filterChipWarning,
-          ]}
-          onPress={() => setSelectedFilter('upcoming')}
-        >
-          <Text
+          <TouchableOpacity
             style={[
-              styles.filterChipText,
-              selectedFilter === 'upcoming' && styles.filterChipTextActive,
+              styles.filterChip,
+              selectedFilter === 'urgent' && styles.filterChipDanger,
             ]}
+            onPress={() => setSelectedFilter('urgent')}
           >
-            7 Hari ({upcomingScheduleCount})
-          </Text>
-        </TouchableOpacity>
-      </View>
+            <Text
+              style={[
+                styles.filterChipText,
+                selectedFilter === 'urgent' && styles.filterChipTextActive,
+              ]}
+            >
+              Mendesak ({urgentScheduleCount + openCmCount})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.filterChip,
+              selectedFilter === 'upcoming' && styles.filterChipWarning,
+            ]}
+            onPress={() => setSelectedFilter('upcoming')}
+          >
+            <Text
+              style={[
+                styles.filterChipText,
+                selectedFilter === 'upcoming' && styles.filterChipTextActive,
+              ]}
+            >
+              7 Hari ({upcomingScheduleCount})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.filterChip,
+              selectedFilter === 'on_hold' && styles.filterChipHold,
+            ]}
+            onPress={() => setSelectedFilter('on_hold')}
+          >
+            <Text
+              style={[
+                styles.filterChipText,
+                selectedFilter === 'on_hold' && styles.filterChipTextActive,
+              ]}
+            >
+              On Hold ({onHoldCount})
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {isLoading ? (
         <View style={styles.centerContainer}>
@@ -990,7 +1812,29 @@ export default function LogBookScreen() {
             />
           }
         >
-          {/* SECTION 1: MASTER JADWAL PREVENTIVE MAINTENANCE */}
+          {viewMode === 'calendar' ? (
+            <MaintenanceCalendar
+              year={calendarYear}
+              month={calendarMonth}
+              scale={calendarScale}
+              selectedDate={selectedCalendarDate}
+              events={displayedCalendarEvents}
+              yearMonths={displayedCalendarYearMonths}
+              nearestPrevDate={calendarNearestPrevDate}
+              nearestNextDate={calendarNearestNextDate}
+              isLoading={isCalendarLoading}
+              isGlobalMode={isGlobalMode}
+              onChangeScale={setCalendarScale}
+              onSelectDate={setSelectedCalendarDate}
+              onChangeMonth={handleChangeCalendarMonth}
+              onChangeYear={handleChangeCalendarYear}
+              onJumpToDate={handleJumpToCalendarDate}
+              onPressLogEvent={handleCalendarLogPress}
+              onPressCompletePm={handleCalendarCompletePmPress}
+            />
+          ) : (
+            <>
+              {/* SECTION 1: MASTER JADWAL PREVENTIVE MAINTENANCE */}
           {activeTab !== 'corrective' && (
             <View style={styles.sectionBlock}>
               <Text style={styles.sectionHeader}>
@@ -1052,42 +1896,57 @@ export default function LogBookScreen() {
 
                     <View style={styles.cardActions}>
                       {sched.isActive === 'Y' ? (
-                        <TouchableOpacity
-                          style={styles.completePmBtn}
-                          onPress={() => openCompletePmModal(sched)}
-                          activeOpacity={0.8}
-                        >
-                          <Ionicons name="checkmark-done-outline" size={16} color="#FFFFFF" />
-                          <Text style={styles.completePmBtnText}>Selesaikan PM</Text>
-                        </TouchableOpacity>
+                        sched.activeRowId ? (
+                          <TouchableOpacity
+                            style={[styles.completePmBtn, { backgroundColor: PaperTheme.accentColor }]}
+                            onPress={() => openActivePmDetail(sched)}
+                            activeOpacity={0.8}
+                          >
+                            <Ionicons name="eye-outline" size={16} color="#FFFFFF" />
+                            <Text style={styles.completePmBtnText}>Lihat Penanganan Aktif</Text>
+                          </TouchableOpacity>
+                        ) : canExecuteMaintenance ? (
+                          <TouchableOpacity
+                            style={styles.completePmBtn}
+                            onPress={() => openStartPmModal(sched)}
+                            activeOpacity={0.8}
+                          >
+                            <Ionicons name="play-outline" size={16} color="#FFFFFF" />
+                            <Text style={styles.completePmBtnText}>Mulai PM</Text>
+                          </TouchableOpacity>
+                        ) : null
                       ) : null}
 
-                      <TouchableOpacity
-                        style={styles.secondaryCardBtn}
-                        onPress={() => openEditPmModal(sched)}
-                      >
-                        <Ionicons name="create-outline" size={15} color={PaperTheme.textPrimary} />
-                        <Text style={styles.secondaryCardBtnText}>Edit</Text>
-                      </TouchableOpacity>
+                      {canManageSchedule ? (
+                        <>
+                          <TouchableOpacity
+                            style={styles.secondaryCardBtn}
+                            onPress={() => openEditPmModal(sched)}
+                          >
+                            <Ionicons name="create-outline" size={15} color={PaperTheme.textPrimary} />
+                            <Text style={styles.secondaryCardBtnText}>Edit</Text>
+                          </TouchableOpacity>
 
-                      <TouchableOpacity
-                        style={styles.secondaryCardBtn}
-                        onPress={() => handleTogglePmSchedule(sched)}
-                      >
-                        <Ionicons
-                          name={sched.isActive === 'Y' ? 'pause-circle-outline' : 'play-circle-outline'}
-                          size={15}
-                          color={sched.isActive === 'Y' ? PaperTheme.danger : PaperTheme.success}
-                        />
-                        <Text
-                          style={[
-                            styles.secondaryCardBtnText,
-                            { color: sched.isActive === 'Y' ? PaperTheme.danger : PaperTheme.success },
-                          ]}
-                        >
-                          {sched.isActive === 'Y' ? 'Nonaktifkan' : 'Aktifkan'}
-                        </Text>
-                      </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.secondaryCardBtn}
+                            onPress={() => handleTogglePmSchedule(sched)}
+                          >
+                            <Ionicons
+                              name={sched.isActive === 'Y' ? 'pause-circle-outline' : 'play-circle-outline'}
+                              size={15}
+                              color={sched.isActive === 'Y' ? PaperTheme.danger : PaperTheme.success}
+                            />
+                            <Text
+                              style={[
+                                styles.secondaryCardBtnText,
+                                { color: sched.isActive === 'Y' ? PaperTheme.danger : PaperTheme.success },
+                              ]}
+                            >
+                              {sched.isActive === 'Y' ? 'Nonaktifkan' : 'Aktifkan'}
+                            </Text>
+                          </TouchableOpacity>
+                        </>
+                      ) : null}
                     </View>
                   </View>
                 ))
@@ -1175,12 +2034,22 @@ export default function LogBookScreen() {
                         <Ionicons name="person-outline" size={14} color={PaperTheme.textSecondary} />
                         <Text style={styles.metaText}>PIC: {item.pic || 'Umum'}</Text>
                       </View>
+                      {(item.beforePhotoCount || 0) + (item.afterPhotoCount || 0) > 0 ? (
+                        <View style={styles.photoCountBadge}>
+                          <Ionicons name="camera-outline" size={13} color={PaperTheme.accentColor} />
+                          <Text style={styles.photoCountBadgeText}>
+                            {(item.beforePhotoCount || 0) + (item.afterPhotoCount || 0)} foto
+                          </Text>
+                        </View>
+                      ) : null}
                     </View>
                   </TouchableOpacity>
                 );
               })
             )}
           </View>
+            </>
+          )}
         </ScrollView>
       )}
 
@@ -1309,12 +2178,12 @@ export default function LogBookScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* MODAL 2: COMPLETE / EXECUTE PM SCHEDULE */}
+      {/* MODAL 2: START PM SCHEDULE (2-STEP LIFECYCLE WITH PHOTO BEFORE) */}
       <Modal
-        visible={isCompletePmVisible}
+        visible={isStartPmVisible}
         animationType="slide"
         transparent
-        onRequestClose={() => setIsCompletePmVisible(false)}
+        onRequestClose={() => setIsStartPmVisible(false)}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -1322,81 +2191,69 @@ export default function LogBookScreen() {
         >
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Selesaikan Preventive Maintenance</Text>
-              <TouchableOpacity onPress={() => setIsCompletePmVisible(false)}>
+              <Text style={styles.modalTitle}>Mulai Preventive Maintenance</Text>
+              <TouchableOpacity onPress={() => setIsStartPmVisible(false)}>
                 <Ionicons name="close" size={22} color={PaperTheme.textPrimary} />
               </TouchableOpacity>
             </View>
 
             <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
-              {completingSchedule ? (
+              {startingSchedule ? (
                 <View style={styles.infoBanner}>
                   <Ionicons name="information-circle-outline" size={18} color={PaperTheme.accentColor} />
                   <Text style={styles.infoBannerText}>
-                    {completingSchedule.title} ({formatIntervalLabel(completingSchedule.intervalValue, completingSchedule.intervalUnit)}). Jadwal jatuh tempo berikutnya akan otomatis dimajukan setelah disimpan.
+                    {startingSchedule.title} ({formatIntervalLabel(startingSchedule.intervalValue, startingSchedule.intervalUnit)}). Unggah Photo Before untuk memulai PM (IN PROGRESS). Jadwal jatuh tempo berikutnya akan dimajukan otomatis setelah PM disetujui &amp; CLOSED.
                   </Text>
                 </View>
               ) : null}
 
+              <PhotoStagePicker
+                mode="local"
+                title="Photo Before (Wajib 1–5 foto) *"
+                helperText="Ambil foto kondisi aset sebelum pekerjaan Preventive Maintenance dimulai."
+                files={startPmPhotos}
+                onChangeFiles={setStartPmPhotos}
+                disabled={isStartingPm}
+              />
+
               <PicPicker
                 label="PIC Pelaksana (Eksekusi Kali Ini)"
-                value={completePic}
+                value={startPmPic}
                 users={activeUsers}
-                onChange={setCompletePic}
-                helperText="Ubah hanya jika dikerjakan oleh teknisi pengganti/backup untuk 1x eksekusi ini saja (tidak mengubah PIC tetap jadwal)."
+                onChange={setStartPmPic}
+                helperText="Ubah hanya jika dikerjakan oleh teknisi pengganti/backup untuk 1x eksekusi ini saja."
               />
 
-              <Text style={styles.inputLabel}>Hasil Pemeriksaan *</Text>
+              <Text style={styles.inputLabel}>Catatan Awal / Teknis (Opsional)</Text>
               <TextInput
                 style={[styles.input, styles.textArea]}
                 multiline
-                placeholder="Misal: Tegangan stabil 380V, kondisi normal"
-                value={completeHasil}
-                onChangeText={setCompleteHasil}
-              />
-
-              <Text style={styles.inputLabel}>Temuan / Log Masalah (Opsional)</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Kosongkan jika tidak ada kendala"
-                value={completeLogMasalah}
-                onChangeText={setCompleteLogMasalah}
-              />
-
-              <Text style={styles.inputLabel}>Perijinan / Sertifikasi (Opsional)</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Nomor sertifikat / masa berlaku"
-                value={completeSertifikasi}
-                onChangeText={setCompleteSertifikasi}
-              />
-
-              <Text style={styles.inputLabel}>Catatan Teknis (Opsional)</Text>
-              <TextInput
-                style={[styles.input, styles.textArea]}
-                multiline
-                placeholder="Tindakan pelumasan, penggantian filter, dll."
-                value={completeCatatan}
-                onChangeText={setCompleteCatatan}
+                placeholder="Catatan checklist awal atau kondisi aset sebelum perawatan..."
+                value={startPmCatatan}
+                onChangeText={setStartPmCatatan}
               />
             </ScrollView>
 
             <View style={styles.modalFooter}>
               <TouchableOpacity
                 style={styles.cancelBtn}
-                onPress={() => setIsCompletePmVisible(false)}
+                onPress={() => setIsStartPmVisible(false)}
               >
                 <Text style={styles.cancelBtnText}>Batal</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.submitBtn, { backgroundColor: PaperTheme.success }]}
-                onPress={handleCompletePm}
-                disabled={isCompletingPm}
+                style={[
+                  styles.submitBtn,
+                  { backgroundColor: PaperTheme.success },
+                  startPmPhotos.length < 1 && { opacity: 0.5 },
+                ]}
+                onPress={handleStartPm}
+                disabled={isStartingPm}
               >
-                {isCompletingPm ? (
+                {isStartingPm ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.submitBtnText}>Selesaikan PM</Text>
+                  <Text style={styles.submitBtnText}>Mulai PM</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -1523,22 +2380,59 @@ export default function LogBookScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* MODAL 4: DETAIL LOGBOOK / CORRECTIVE TICKET */}
+      {/* MODAL 4: DETAIL LOGBOOK / CORRECTIVE TICKET (+ INLINE ACTION VIEWS) */}
       <Modal
         visible={isDetailModalVisible}
         animationType="slide"
         transparent
-        onRequestClose={() => setIsDetailModalVisible(false)}
+        onRequestClose={() => {
+          if (detailModalMode !== 'detail') {
+            setDetailModalMode('detail');
+          } else {
+            closeDetailModal();
+          }
+        }}
+        onDismiss={() => {
+          if (pendingOpenCmModalRef.current) {
+            pendingOpenCmModalRef.current = false;
+            setIsCmModalVisible(true);
+          }
+        }}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalBackdrop}
+        >
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {selectedDetail?.maintenanceType === 'CORRECTIVE'
-                  ? 'Detail Corrective'
-                  : 'Detail Preventive'}
-              </Text>
-              <TouchableOpacity onPress={() => setIsDetailModalVisible(false)}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                {detailModalMode !== 'detail' ? (
+                  <TouchableOpacity
+                    onPress={() => setDetailModalMode('detail')}
+                    hitSlop={8}
+                  >
+                    <Ionicons name="arrow-back" size={20} color={PaperTheme.textPrimary} />
+                  </TouchableOpacity>
+                ) : null}
+                <Text style={styles.modalTitle}>
+                  {detailModalMode === 'startWork'
+                    ? 'Mulai Kerjakan Tiket'
+                    : detailModalMode === 'hold'
+                      ? 'Tunda Pekerjaan (ON HOLD)'
+                      : detailModalMode === 'resume'
+                        ? 'Lanjutkan Pekerjaan (Resume)'
+                        : detailModalMode === 'solve'
+                          ? solveMode === 'CLOSE'
+                            ? 'Tutup Tiket (CLOSED)'
+                            : 'Ajukan Selesai (WAITING APPROVAL)'
+                          : detailModalMode === 'reject'
+                            ? 'Kembalikan ke IN PROGRESS'
+                            : selectedDetail?.maintenanceType === 'CORRECTIVE'
+                              ? 'Detail Corrective'
+                              : 'Detail Preventive'}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={closeDetailModal}>
                 <Ionicons name="close" size={22} color={PaperTheme.textPrimary} />
               </TouchableOpacity>
             </View>
@@ -1547,6 +2441,337 @@ export default function LogBookScreen() {
               <View style={styles.centerContainer}>
                 <ActivityIndicator size="large" color={PaperTheme.accentColor} />
               </View>
+            ) : detailModalMode === 'startWork' ? (
+              <>
+                <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+                  <PhotoStagePicker
+                    mode="server"
+                    title="Photo Before (Wajib 1–5 foto) *"
+                    helperText="Ambil foto kondisi aset sebelum pekerjaan dimulai. Foto akan terkunci setelah status berubah ke IN PROGRESS."
+                    rowId={selectedDetail.rowId}
+                    phase="BEFORE"
+                    token={authToken}
+                    photos={currentCycleBeforePhotos}
+                    onPhotosChanged={(next) => handleUpdateSlotPhotos('BEFORE', next)}
+                    disabled={isStartingWork}
+                  />
+                  <PicPicker
+                    label="Assign / Konfirmasi PIC Teknisi"
+                    value={startWorkPic}
+                    users={activeUsers}
+                    onChange={setStartWorkPic}
+                  />
+                  <Text style={styles.inputLabel}>Catatan Awal Pengerjaan</Text>
+                  <TextInput
+                    style={[styles.input, styles.textArea]}
+                    multiline
+                    placeholder="Rencana perbaikan atau diagnosa awal..."
+                    value={startWorkCatatan}
+                    onChangeText={setStartWorkCatatan}
+                  />
+                </ScrollView>
+                <View style={styles.modalFooter}>
+                  <TouchableOpacity
+                    style={styles.cancelBtn}
+                    onPress={() => setDetailModalMode('detail')}
+                  >
+                    <Text style={styles.cancelBtnText}>Batal</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.submitBtn,
+                      currentCycleBeforePhotos.length < 1 && { opacity: 0.5 },
+                    ]}
+                    onPress={handleStartWork}
+                    disabled={isStartingWork}
+                  >
+                    {isStartingWork ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.submitBtnText}>Mulai (IN PROGRESS)</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : detailModalMode === 'hold' ? (
+              <>
+                <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+                  <View style={styles.holdHintBanner}>
+                    <Ionicons name="pause-circle-outline" size={18} color="#B45309" />
+                    <Text style={styles.holdHintText}>
+                      Photo Before tetap valid dalam siklus penanganan yang sama. Anda dapat melanjutkan kembali ke IN PROGRESS kapan saja.
+                    </Text>
+                  </View>
+
+                  <Text style={styles.inputLabel}>Kategori Hold (Wajib) *</Text>
+                  <View style={styles.holdCatList}>
+                    {HOLD_CATEGORY_OPTIONS.map((opt) => {
+                      const active = holdCategory === opt.value;
+                      return (
+                        <TouchableOpacity
+                          key={opt.value}
+                          style={[styles.holdCatOption, active && styles.holdCatOptionActive]}
+                          onPress={() => setHoldCategory(opt.value)}
+                          activeOpacity={0.75}
+                        >
+                          <Ionicons
+                            name={active ? 'radio-button-on' : 'radio-button-off'}
+                            size={18}
+                            color={active ? '#B45309' : PaperTheme.textMuted}
+                          />
+                          <Text
+                            style={[
+                              styles.holdCatOptionText,
+                              active && styles.holdCatOptionTextActive,
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  <Text style={styles.inputLabel}>Alasan Hold (Wajib) *</Text>
+                  <TextInput
+                    style={[styles.input, styles.textArea]}
+                    multiline
+                    placeholder="Misal: Menunggu kedatangan spare part bearing dari vendor..."
+                    value={holdReason}
+                    onChangeText={setHoldReason}
+                  />
+
+                  <Text style={styles.inputLabel}>Estimasi Tanggal Lanjut (Opsional)</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <TouchableOpacity
+                      style={[styles.dateButton, { flex: 1 }]}
+                      onPress={() => setShowHoldDatePicker(true)}
+                    >
+                      <Ionicons name="calendar-outline" size={18} color="#B45309" />
+                      <Text style={styles.dateButtonText}>
+                        {holdEstDate || 'Pilih Estimasi Tanggal (Opsional)'}
+                      </Text>
+                    </TouchableOpacity>
+                    {holdEstDate ? (
+                      <TouchableOpacity
+                        style={styles.clearDateBtn}
+                        onPress={() => setHoldEstDate('')}
+                      >
+                        <Ionicons name="close-circle" size={20} color={PaperTheme.textSecondary} />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                  {showHoldDatePicker && (
+                    <DateTimePicker
+                      value={holdPickerDate}
+                      mode="date"
+                      display="default"
+                      minimumDate={new Date()}
+                      onChange={handleHoldDateChange}
+                    />
+                  )}
+                </ScrollView>
+                <View style={styles.modalFooter}>
+                  <TouchableOpacity
+                    style={styles.cancelBtn}
+                    onPress={() => setDetailModalMode('detail')}
+                  >
+                    <Text style={styles.cancelBtnText}>Batal</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.submitBtn,
+                      { backgroundColor: '#D97706' },
+                      !holdReason.trim() && { opacity: 0.55 },
+                    ]}
+                    onPress={handleHoldSubmit}
+                    disabled={isHolding}
+                  >
+                    {isHolding ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.submitBtnText}>Simpan Hold</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : detailModalMode === 'resume' ? (
+              <>
+                <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+                  <View style={styles.infoBanner}>
+                    <Ionicons name="play-circle-outline" size={18} color={PaperTheme.accentColor} />
+                    <Text style={styles.infoBannerText}>
+                      Status akan kembali ke IN PROGRESS tanpa perlu mengunggah ulang Photo Before.
+                    </Text>
+                  </View>
+                  <Text style={styles.inputLabel}>Catatan Lanjut / Resume (Opsional)</Text>
+                  <TextInput
+                    style={[styles.input, styles.textArea]}
+                    multiline
+                    placeholder="Misal: Spare part sudah tiba, pekerjaan dilanjutkan kembali..."
+                    value={resumeNotes}
+                    onChangeText={setResumeNotes}
+                  />
+                </ScrollView>
+                <View style={styles.modalFooter}>
+                  <TouchableOpacity
+                    style={styles.cancelBtn}
+                    onPress={() => setDetailModalMode('detail')}
+                  >
+                    <Text style={styles.cancelBtnText}>Batal</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.submitBtn, { backgroundColor: PaperTheme.accentColor }]}
+                    onPress={handleResumeSubmit}
+                    disabled={isResuming}
+                  >
+                    {isResuming ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.submitBtnText}>Lanjutkan (IN PROGRESS)</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : detailModalMode === 'solve' ? (
+              <>
+                <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+                  {(selectedDetail.status || 'OPEN').toUpperCase() === 'OPEN' &&
+                  solveMode === 'CLOSE' ? (
+                    <>
+                      <PhotoStagePicker
+                        mode="server"
+                        title="Photo Before (Wajib 1–5 foto) *"
+                        helperText="Tutup langsung dari OPEN memerlukan Photo Before & Photo After."
+                        rowId={selectedDetail.rowId}
+                        phase="BEFORE"
+                        token={authToken}
+                        photos={currentCycleBeforePhotos}
+                        onPhotosChanged={(next) => handleUpdateSlotPhotos('BEFORE', next)}
+                        disabled={isSubmittingSolve}
+                      />
+                      <PhotoStagePicker
+                        mode="server"
+                        title="Photo After (Wajib 1–5 foto) *"
+                        helperText="Ambil foto kondisi aset setelah pekerjaan selesai."
+                        rowId={selectedDetail.rowId}
+                        phase="AFTER"
+                        token={authToken}
+                        photos={currentSlotAfterPhotos}
+                        onPhotosChanged={(next) => handleUpdateSlotPhotos('AFTER', next)}
+                        disabled={isSubmittingSolve}
+                      />
+                    </>
+                  ) : (selectedDetail.status || 'OPEN').toUpperCase() === 'IN_PROGRESS' ? (
+                    <PhotoStagePicker
+                      mode="server"
+                      title={`Photo After (Wajib 1–5 foto)${currentDetailRevision > 1 ? ` • Revisi #${currentDetailRevision}` : ''} *`}
+                      helperText="Ambil foto hasil pekerjaan selesai. Foto akan terkunci setelah diajukan/ditutup."
+                      rowId={selectedDetail.rowId}
+                      phase="AFTER"
+                      token={authToken}
+                      photos={currentSlotAfterPhotos}
+                      onPhotosChanged={(next) => handleUpdateSlotPhotos('AFTER', next)}
+                      disabled={isSubmittingSolve}
+                    />
+                  ) : null}
+
+                  {solveMode === 'CLOSE' ? (
+                    <>
+                      <Text style={styles.inputLabel}>Catatan Penutupan (Wajib) *</Text>
+                      <TextInput
+                        style={[styles.input, styles.textArea]}
+                        multiline
+                        placeholder="Jelaskan verifikasi akhir atau alasan penutupan tiket..."
+                        value={solveCloseNotes}
+                        onChangeText={setSolveCloseNotes}
+                      />
+                    </>
+                  ) : null}
+                  <PicPicker
+                    label="PIC Teknisi Pelaksana"
+                    value={solvePic}
+                    users={activeUsers}
+                    onChange={setSolvePic}
+                  />
+                  <Text style={styles.inputLabel}>
+                    {solveMode === 'SUBMIT'
+                      ? 'Hasil Pemeriksaan / Perbaikan *'
+                      : 'Hasil Pemeriksaan / Perbaikan'}
+                  </Text>
+                  <TextInput
+                    style={[styles.input, styles.textArea]}
+                    multiline
+                    placeholder="Jelaskan hasil perbaikan dan kondisi akhir aset..."
+                    value={solveHasil}
+                    onChangeText={setSolveHasil}
+                  />
+                  <Text style={styles.inputLabel}>Catatan Teknis / Sparepart</Text>
+                  <TextInput
+                    style={[styles.input, styles.textArea]}
+                    multiline
+                    placeholder="Komponen yang diganti, rekomendasi lanjutan..."
+                    value={solveCatatan}
+                    onChangeText={setSolveCatatan}
+                  />
+                </ScrollView>
+                <View style={styles.modalFooter}>
+                  <TouchableOpacity
+                    style={styles.cancelBtn}
+                    onPress={() => setDetailModalMode('detail')}
+                  >
+                    <Text style={styles.cancelBtnText}>Batal</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.submitBtn,
+                      { backgroundColor: solveMode === 'CLOSE' ? PaperTheme.success : '#6B21A8' },
+                    ]}
+                    onPress={handleSolveCm}
+                    disabled={isSubmittingSolve}
+                  >
+                    {isSubmittingSolve ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.submitBtnText}>
+                        {solveMode === 'CLOSE' ? 'Tutup Tiket (CLOSED)' : 'Ajukan Approval'}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : detailModalMode === 'reject' ? (
+              <>
+                <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+                  <Text style={styles.inputLabel}>Alasan Pengembalian *</Text>
+                  <TextInput
+                    style={[styles.input, styles.textArea]}
+                    multiline
+                    placeholder="Jelaskan perbaikan tambahan yang masih diperlukan..."
+                    value={rejectReason}
+                    onChangeText={setRejectReason}
+                  />
+                </ScrollView>
+                <View style={styles.modalFooter}>
+                  <TouchableOpacity
+                    style={styles.cancelBtn}
+                    onPress={() => setDetailModalMode('detail')}
+                  >
+                    <Text style={styles.cancelBtnText}>Batal</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.submitBtn, { backgroundColor: PaperTheme.danger }]}
+                    onPress={handleRejectApproval}
+                    disabled={isRejecting}
+                  >
+                    {isRejecting ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.submitBtnText}>Kembalikan Tiket</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </>
             ) : (
               <>
                 <ScrollView style={styles.modalBody}>
@@ -1610,14 +2835,86 @@ export default function LogBookScreen() {
                   </View>
 
                   <DetailField label="Aset" value={`${selectedDetail.assetId} • ${selectedDetail.descs}`} />
+
+                  {(selectedDetail.status || '').toUpperCase() === 'ON_HOLD' ? (() => {
+                    const holdDays = computeHoldDurationDays(selectedDetail.holdStartedAt);
+                    const isEstOverdue =
+                      Boolean(selectedDetail.estimatedResumeDateIso) &&
+                      selectedDetail.estimatedResumeDateIso! < getTodayIsoLocal();
+                    return (
+                      <View style={styles.holdInfoBanner}>
+                        <View style={styles.holdInfoHeader}>
+                          <Ionicons name="pause-circle" size={18} color="#B45309" />
+                          <Text style={styles.holdInfoTitle}>
+                            Sedang ON HOLD • {getHoldCategoryLabel(selectedDetail.holdCategory)}
+                          </Text>
+                        </View>
+                        {selectedDetail.holdReason ? (
+                          <Text style={styles.holdInfoReason}>{selectedDetail.holdReason}</Text>
+                        ) : null}
+                        <View style={styles.holdInfoMetaRow}>
+                          {selectedDetail.holdStartedAt ? (
+                            <Text style={styles.holdInfoMeta}>
+                              Sejak: {selectedDetail.holdStartedAt}
+                              {holdDays != null ? ` (${holdDays} hari)` : ''}
+                            </Text>
+                          ) : null}
+                          {selectedDetail.holdBy ? (
+                            <Text style={styles.holdInfoMeta}>Oleh: {selectedDetail.holdBy}</Text>
+                          ) : null}
+                        </View>
+                        {selectedDetail.estimatedResumeDate ? (
+                          <View style={styles.holdEstRow}>
+                            <Ionicons
+                              name="calendar-outline"
+                              size={14}
+                              color={isEstOverdue ? '#CF222E' : '#92400E'}
+                            />
+                            <Text
+                              style={[
+                                styles.holdInfoMeta,
+                                isEstOverdue && { color: '#CF222E', fontWeight: '700' },
+                              ]}
+                            >
+                              Estimasi Lanjut: {selectedDetail.estimatedResumeDate}
+                            </Text>
+                            {isEstOverdue ? (
+                              <View style={styles.holdOverduePill}>
+                                <Text style={styles.holdOverduePillText}>MELEWATI ESTIMASI</Text>
+                              </View>
+                            ) : null}
+                          </View>
+                        ) : null}
+                      </View>
+                    );
+                  })() : null}
+
                   <DetailField label="Judul / Jadwal" value={selectedDetail.jadwalPerawatan || '-'} />
                   <DetailField label="Tanggal Pencatatan" value={selectedDetail.tglTransaksi || '-'} />
                   {selectedDetail.reportedBy ? (
                     <DetailField label="Pelapor" value={selectedDetail.reportedBy} />
                   ) : null}
                   <DetailField label="PIC Teknisi" value={selectedDetail.pic || 'Umum'} />
+                  {selectedDetail.submittedBy ? (
+                    <DetailField
+                      label="Diajukan Selesai Oleh"
+                      value={`${selectedDetail.submittedBy}${selectedDetail.submittedDate ? ` (${selectedDetail.submittedDate})` : ''}`}
+                    />
+                  ) : null}
+                  {selectedDetail.closedBy ? (
+                    <DetailField
+                      label="Ditutup Oleh"
+                      value={`${selectedDetail.closedBy}${selectedDetail.closedLevel ? ` (Level ${selectedDetail.closedLevel})` : ''}`}
+                    />
+                  ) : null}
                   {selectedDetail.completedDate ? (
                     <DetailField label="Tanggal Selesai" value={selectedDetail.completedDate} />
+                  ) : null}
+                  {selectedDetail.closeNotes ? (
+                    <DetailField label="Catatan Penutupan" value={selectedDetail.closeNotes} />
+                  ) : null}
+                  {selectedDetail.rejectionReason ? (
+                    <DetailField label="Alasan Pengembalian" value={selectedDetail.rejectionReason} />
                   ) : null}
                   <DetailField label="Log Masalah" value={selectedDetail.logMasalah || '-'} />
                   <DetailField label="Hasil Pemeriksaan / Perbaikan" value={selectedDetail.hasilPemeriksaan || '-'} />
@@ -1625,13 +2922,88 @@ export default function LogBookScreen() {
                   {selectedDetail.perijinanSertifikasi ? (
                     <DetailField label="Perijinan / Sertifikasi" value={selectedDetail.perijinanSertifikasi} />
                   ) : null}
+
+                  <PhotoGallery
+                    photos={selectedDetail.photos || []}
+                    token={authToken}
+                    onPressPhoto={setPreviewPhoto}
+                  />
+
+                  {Array.isArray(selectedDetail.statusHistory) &&
+                  selectedDetail.statusHistory.length > 0 ? (
+                    <View style={styles.historySection}>
+                      <Text style={styles.historySectionTitle}>
+                        RIWAYAT STATUS ({selectedDetail.statusHistory.length})
+                      </Text>
+                      {selectedDetail.statusHistory.map((h, idx, arr) => {
+                        const meta = getHistoryActionMeta(h.action);
+                        const toStyle = getStatusBadgeStyle(h.toStatus);
+                        const isLast = idx === arr.length - 1;
+                        return (
+                          <View key={String(h.id || idx)} style={styles.historyRow}>
+                            <View style={styles.historyRail}>
+                              <View
+                                style={[
+                                  styles.historyDot,
+                                  { backgroundColor: meta.dotColor },
+                                ]}
+                              />
+                              {!isLast ? <View style={styles.historyLine} /> : null}
+                            </View>
+                            <View style={styles.historyContent}>
+                              <View style={styles.historyTopRow}>
+                                <Text style={styles.historyActionText}>{meta.label}</Text>
+                                <View
+                                  style={[styles.historyStatusBadge, { backgroundColor: toStyle.bg }]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.historyStatusBadgeText,
+                                      { color: toStyle.text },
+                                    ]}
+                                  >
+                                    {toStyle.label}
+                                  </Text>
+                                </View>
+                              </View>
+                              <Text style={styles.historyActorText}>
+                                {h.changedBy || '-'} • {h.changedAt || '-'}
+                              </Text>
+                              {h.reasonCategory ? (
+                                <Text style={styles.historyCategoryText}>
+                                  Kategori: {getHoldCategoryLabel(h.reasonCategory)}
+                                </Text>
+                              ) : null}
+                              {h.notes ? (
+                                <Text style={styles.historyNotesText}>{h.notes}</Text>
+                              ) : null}
+                              {h.estimatedResumeDate ? (
+                                <Text style={styles.historyEstText}>
+                                  Estimasi lanjut: {h.estimatedResumeDate}
+                                </Text>
+                              ) : null}
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+
+                  {!isItemClosed(selectedDetail.status) && detailAccess && !detailAccess.canClose ? (
+                    <View style={styles.infoBanner}>
+                      <Ionicons name="shield-outline" size={16} color={PaperTheme.warning} />
+                      <Text style={styles.infoBannerText}>
+                        {detailAccess.reason}
+                      </Text>
+                    </View>
+                  ) : null}
                 </ScrollView>
 
                 <View style={styles.detailFooter}>
-                  {selectedDetail.maintenanceType === 'CORRECTIVE' &&
-                  !isItemClosed(selectedDetail.status) ? (
+                  {!isItemClosed(selectedDetail.status) ? (
                     <>
-                      {(selectedDetail.status || 'OPEN').toUpperCase() === 'OPEN' ? (
+                      {(selectedDetail.status || 'OPEN').toUpperCase() === 'OPEN' &&
+                      canExecuteMaintenance ? (
                         <TouchableOpacity
                           style={[styles.detailActionBtn, { backgroundColor: PaperTheme.accentColor }]}
                           onPress={() => openStartWorkModal(selectedDetail)}
@@ -1640,18 +3012,72 @@ export default function LogBookScreen() {
                           <Text style={styles.detailActionBtnText}>Mulai Kerjakan</Text>
                         </TouchableOpacity>
                       ) : null}
-                      <TouchableOpacity
-                        style={[styles.detailActionBtn, { backgroundColor: PaperTheme.success }]}
-                        onPress={() => openSolveCmModal(selectedDetail)}
-                      >
-                        <Ionicons name="checkmark-done-outline" size={16} color="#FFFFFF" />
-                        <Text style={styles.detailActionBtnText}>Selesaikan</Text>
-                      </TouchableOpacity>
+
+                      {(selectedDetail.status || 'OPEN').toUpperCase() === 'IN_PROGRESS' ? (
+                        <>
+                          {canHoldMaintenance ? (
+                            <TouchableOpacity
+                              style={[styles.detailActionBtn, { backgroundColor: '#D97706' }]}
+                              onPress={openHoldModal}
+                            >
+                              <Ionicons name="pause-circle-outline" size={16} color="#FFFFFF" />
+                              <Text style={styles.detailActionBtnText}>Hold</Text>
+                            </TouchableOpacity>
+                          ) : null}
+                          {canExecuteMaintenance ? (
+                            <TouchableOpacity
+                              style={[styles.detailActionBtn, { backgroundColor: '#6B21A8' }]}
+                              onPress={() => openSolveCmModal(selectedDetail, 'SUBMIT')}
+                            >
+                              <Ionicons name="paper-plane-outline" size={16} color="#FFFFFF" />
+                              <Text style={styles.detailActionBtnText}>Ajukan Tutup</Text>
+                            </TouchableOpacity>
+                          ) : null}
+                        </>
+                      ) : null}
+
+                      {(selectedDetail.status || 'OPEN').toUpperCase() === 'ON_HOLD' &&
+                      canHoldMaintenance ? (
+                        <TouchableOpacity
+                          style={[styles.detailActionBtn, { backgroundColor: PaperTheme.accentColor }]}
+                          onPress={openResumeModal}
+                        >
+                          <Ionicons name="play-circle-outline" size={16} color="#FFFFFF" />
+                          <Text style={styles.detailActionBtnText}>Lanjutkan (Resume)</Text>
+                        </TouchableOpacity>
+                      ) : null}
+
+                      {detailAccess?.canClose &&
+                      (selectedDetail.status || 'OPEN').toUpperCase() !== 'ON_HOLD' ? (
+                        <>
+                          {(selectedDetail.status || 'OPEN').toUpperCase() === 'WAITING_APPROVAL' &&
+                          canApproveMaintenance ? (
+                            <TouchableOpacity
+                              style={[styles.detailActionBtn, { backgroundColor: PaperTheme.danger }]}
+                              onPress={() => {
+                                setRejectReason('');
+                                setDetailModalMode('reject');
+                              }}
+                            >
+                              <Ionicons name="return-down-back-outline" size={16} color="#FFFFFF" />
+                              <Text style={styles.detailActionBtnText}>Tolak</Text>
+                            </TouchableOpacity>
+                          ) : null}
+                          {canCloseMaintenance ? (
+                            <TouchableOpacity
+                              style={[styles.detailActionBtn, { backgroundColor: PaperTheme.success }]}
+                              onPress={() => openSolveCmModal(selectedDetail, 'CLOSE')}
+                            >
+                              <Ionicons name="checkmark-done-outline" size={16} color="#FFFFFF" />
+                              <Text style={styles.detailActionBtnText}>Tutup Tiket</Text>
+                            </TouchableOpacity>
+                          ) : null}
+                        </>
+                      ) : null}
                     </>
                   ) : null}
 
-                  {selectedDetail.maintenanceType === 'CORRECTIVE' &&
-                  isItemClosed(selectedDetail.status) ? (
+                  {isItemClosed(selectedDetail.status) && canReopenMaintenance ? (
                     <TouchableOpacity
                       style={[styles.detailActionBtn, { backgroundColor: PaperTheme.warning }]}
                       onPress={() => handleReopenTicket(selectedDetail)}
@@ -1661,134 +3087,52 @@ export default function LogBookScreen() {
                     </TouchableOpacity>
                   ) : null}
 
-                  <TouchableOpacity
-                    style={[styles.detailActionBtn, { backgroundColor: PaperTheme.pillBg, borderWidth: 1, borderColor: PaperTheme.paperBorder }]}
-                    onPress={() => openEditLogModal(selectedDetail)}
-                  >
-                    <Ionicons name="create-outline" size={16} color={PaperTheme.textPrimary} />
-                    <Text style={[styles.detailActionBtnText, { color: PaperTheme.textPrimary }]}>
-                      Edit
-                    </Text>
-                  </TouchableOpacity>
+                  {canExecuteMaintenance ? (
+                    <TouchableOpacity
+                      style={[styles.detailActionBtn, { backgroundColor: PaperTheme.pillBg, borderWidth: 1, borderColor: PaperTheme.paperBorder }]}
+                      onPress={() => openEditLogModal(selectedDetail)}
+                    >
+                      <Ionicons name="create-outline" size={16} color={PaperTheme.textPrimary} />
+                      <Text style={[styles.detailActionBtnText, { color: PaperTheme.textPrimary }]}>
+                        Edit
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               </>
             )}
-          </View>
-        </View>
-      </Modal>
 
-      {/* MODAL 5: START WORK (IN_PROGRESS) FOR CM */}
-      <Modal
-        visible={isStartWorkVisible}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setIsStartWorkVisible(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalBackdrop}
-        >
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Mulai Kerjakan Tiket</Text>
-              <TouchableOpacity onPress={() => setIsStartWorkVisible(false)}>
-                <Ionicons name="close" size={22} color={PaperTheme.textPrimary} />
-              </TouchableOpacity>
-            </View>
-            <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
-              <PicPicker
-                label="Assign / Konfirmasi PIC Teknisi"
-                value={startWorkPic}
-                users={activeUsers}
-                onChange={setStartWorkPic}
-              />
-              <Text style={styles.inputLabel}>Catatan Awal Pengerjaan</Text>
-              <TextInput
-                style={[styles.input, styles.textArea]}
-                multiline
-                placeholder="Rencana perbaikan atau diagnosa awal..."
-                value={startWorkCatatan}
-                onChangeText={setStartWorkCatatan}
-              />
-            </ScrollView>
-            <View style={styles.modalFooter}>
-              <TouchableOpacity style={styles.cancelBtn} onPress={() => setIsStartWorkVisible(false)}>
-                <Text style={styles.cancelBtnText}>Batal</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.submitBtn}
-                onPress={handleStartWork}
-                disabled={isStartingWork}
-              >
-                {isStartingWork ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.submitBtnText}>Mulai (IN PROGRESS)</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* MODAL 6: SOLVE CORRECTIVE TICKET (CLOSED) */}
-      <Modal
-        visible={isSolveCmVisible}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setIsSolveCmVisible(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalBackdrop}
-        >
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Selesaikan Perbaikan (CLOSED)</Text>
-              <TouchableOpacity onPress={() => setIsSolveCmVisible(false)}>
-                <Ionicons name="close" size={22} color={PaperTheme.textPrimary} />
-              </TouchableOpacity>
-            </View>
-            <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
-              <PicPicker
-                label="PIC Teknisi Penyelesaian"
-                value={solvePic}
-                users={activeUsers}
-                onChange={setSolvePic}
-              />
-              <Text style={styles.inputLabel}>Hasil Perbaikan *</Text>
-              <TextInput
-                style={[styles.input, styles.textArea]}
-                multiline
-                placeholder="Jelaskan hasil perbaikan dan kondisi akhir aset..."
-                value={solveHasil}
-                onChangeText={setSolveHasil}
-              />
-              <Text style={styles.inputLabel}>Catatan Teknis / Sparepart</Text>
-              <TextInput
-                style={[styles.input, styles.textArea]}
-                multiline
-                placeholder="Komponen yang diganti, rekomendasi lanjutan..."
-                value={solveCatatan}
-                onChangeText={setSolveCatatan}
-              />
-            </ScrollView>
-            <View style={styles.modalFooter}>
-              <TouchableOpacity style={styles.cancelBtn} onPress={() => setIsSolveCmVisible(false)}>
-                <Text style={styles.cancelBtnText}>Batal</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.submitBtn, { backgroundColor: PaperTheme.success }]}
-                onPress={handleSolveCm}
-                disabled={isSubmittingSolve}
-              >
-                {isSubmittingSolve ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.submitBtnText}>Tutup Tiket (CLOSED)</Text>
-                )}
-              </TouchableOpacity>
-            </View>
+            {/* Fullscreen Photo Preview Overlay (rendered inside Detail Modal to avoid stacked native Modals) */}
+            {previewPhoto ? (
+              <View style={styles.previewOverlay}>
+                <View style={styles.previewTopBar}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.previewTitle}>
+                      {previewPhoto.phase === 'BEFORE' ? 'Photo Before' : 'Photo After'}
+                      {` • Siklus #${previewPhoto.cycleNo}`}
+                      {previewPhoto.phase === 'AFTER' ? ` • Revisi #${previewPhoto.revisionNo}` : ''}
+                    </Text>
+                    <Text style={styles.previewSub}>
+                      {previewPhoto.uploadedBy || '-'} • {previewPhoto.uploadedAt || '-'}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.previewCloseBtn}
+                    onPress={() => setPreviewPhoto(null)}
+                  >
+                    <Ionicons name="close" size={24} color="#FFFFFF" />
+                  </TouchableOpacity>
+                </View>
+                <Image
+                  source={{
+                    uri: `${API_BASE_URL}${previewPhoto.contentUrl}`,
+                    headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+                  }}
+                  style={styles.previewImage}
+                  contentFit="contain"
+                />
+              </View>
+            ) : null}
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -1870,6 +3214,39 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
+  viewToggleRow: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+  },
+  viewToggleContainer: {
+    flexDirection: 'row',
+    backgroundColor: PaperTheme.cardBg,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: PaperTheme.borderColor,
+    padding: 3,
+    gap: 4,
+  },
+  viewToggleBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  viewToggleBtnActive: {
+    backgroundColor: PaperTheme.accentColor,
+  },
+  viewToggleText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: PaperTheme.textSecondary,
+  },
+  viewToggleTextActive: {
+    color: '#FFFFFF',
+  },
   tabsRow: {
     flexDirection: 'row',
     gap: 8,
@@ -1900,6 +3277,7 @@ const styles = StyleSheet.create({
   },
   filterRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -2336,5 +3714,250 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+  },
+  photoCountBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#EBF3FB',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  photoCountBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: PaperTheme.accentColor,
+  },
+  previewOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.94)',
+    zIndex: 100,
+    justifyContent: 'center',
+    borderRadius: 20,
+    overflow: 'hidden',
+  },
+  previewTopBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+  },
+  previewTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  previewSub: {
+    color: '#D1D5DB',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  previewCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewImage: {
+    width: '100%',
+    height: '100%',
+  },
+  filterChipHold: {
+    backgroundColor: '#D97706',
+    borderColor: '#D97706',
+  },
+  holdHintBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 12,
+  },
+  holdHintText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#92400E',
+  },
+  holdCatList: {
+    gap: 8,
+    marginBottom: 14,
+  },
+  holdCatOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: PaperTheme.borderColor,
+    backgroundColor: PaperTheme.cardBg,
+  },
+  holdCatOptionActive: {
+    borderColor: '#D97706',
+    backgroundColor: '#FFFBEB',
+  },
+  holdCatOptionText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: PaperTheme.textPrimary,
+    flex: 1,
+  },
+  holdCatOptionTextActive: {
+    color: '#92400E',
+    fontWeight: '700',
+  },
+  clearDateBtn: {
+    padding: 6,
+  },
+  holdInfoBanner: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+    gap: 6,
+  },
+  holdInfoHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  holdInfoTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#92400E',
+    flex: 1,
+  },
+  holdInfoReason: {
+    fontSize: 13,
+    color: '#78350F',
+    lineHeight: 18,
+  },
+  holdInfoMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  holdInfoMeta: {
+    fontSize: 12,
+    color: '#92400E',
+  },
+  holdEstRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 2,
+  },
+  holdOverduePill: {
+    backgroundColor: '#FFEBE9',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  holdOverduePillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#CF222E',
+  },
+  historySection: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: PaperTheme.borderColor,
+  },
+  historySectionTitle: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    color: PaperTheme.textSecondary,
+    marginBottom: 10,
+  },
+  historyRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  historyRail: {
+    width: 14,
+    alignItems: 'center',
+  },
+  historyDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginTop: 4,
+  },
+  historyLine: {
+    width: 2,
+    flex: 1,
+    backgroundColor: PaperTheme.borderColor,
+    marginVertical: 2,
+  },
+  historyContent: {
+    flex: 1,
+    paddingBottom: 12,
+  },
+  historyTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  historyActionText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: PaperTheme.textPrimary,
+    flex: 1,
+  },
+  historyStatusBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 5,
+  },
+  historyStatusBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  historyActorText: {
+    fontSize: 11,
+    color: PaperTheme.textSecondary,
+    marginTop: 2,
+  },
+  historyCategoryText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#92400E',
+    marginTop: 3,
+  },
+  historyNotesText: {
+    fontSize: 12,
+    color: PaperTheme.textPrimary,
+    marginTop: 2,
+    lineHeight: 17,
+  },
+  historyEstText: {
+    fontSize: 11,
+    color: '#B45309',
+    marginTop: 2,
   },
 });

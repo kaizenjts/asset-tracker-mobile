@@ -25,7 +25,9 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE_URL } from '../constants/api';
+import { DEFAULT_ROLE_PERMISSIONS, normalizePermissions } from '../constants/permissions';
 import { PaperTheme } from '../constants/theme';
+import { usePermissions } from '../hooks/use-permissions';
 import { registerForPushNotificationsAsync } from '../services/notificationService';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -41,6 +43,7 @@ interface FieldErrors {
 export default function LoginScreen() {
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
+  const { setPermissionsImmediate } = usePermissions();
   const passwordInputRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   const [username, setUsername] = useState('');
@@ -138,9 +141,16 @@ export default function LoginScreen() {
       // Karena API me-return array: [ { status: "success", token: "..." } ]
       if (Array.isArray(result) && result.length > 0 && result[0].status === 'success') {
         const tokennya = result[0].token;
+        const role = String(result[0].role || 'USER').toUpperCase() === 'ADMIN' ? 'ADMIN' : 'USER';
+        const permissions = Array.isArray(result[0].permissions)
+          ? normalizePermissions(result[0].permissions)
+          : [...DEFAULT_ROLE_PERMISSIONS[role]];
 
         await SecureStore.setItemAsync('user_token', tokennya);
         await SecureStore.setItemAsync('user_id', trimmedUsername);
+        await SecureStore.setItemAsync('user_role', role);
+        await SecureStore.setItemAsync('user_permissions', JSON.stringify(permissions));
+        setPermissionsImmediate(permissions, role === 'ADMIN');
 
         // Daftarkan token FCM perangkat ke topic bm_maintenance
         registerForPushNotificationsAsync(trimmedUsername).catch((err) => {

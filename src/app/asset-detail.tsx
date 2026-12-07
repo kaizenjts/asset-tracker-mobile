@@ -19,11 +19,18 @@ import {
   getAssetCategoryMeta,
 } from '@/constants/assetCategory';
 import { PaperTheme } from '@/constants/theme';
+import { PERMISSIONS } from '@/constants/permissions';
+import { usePermissions } from '@/hooks/use-permissions';
 import {
   fetchPmSchedules,
   formatIntervalLabel,
   PmScheduleItem,
 } from '../services/logBookService';
+import {
+  formatScopeLabel,
+  resolveAssetEscalation,
+  ResolvedAssetAccess,
+} from '../services/escalationService';
 
 interface AssetDetail {
   rowId: string;
@@ -70,10 +77,16 @@ function DetailRow({ label, value, tabular = false, isLast = false }: DetailRowP
 
 export default function AssetDetailScreen() {
   const insets = useSafeAreaInsets();
-  const { rowId } = useLocalSearchParams<{ rowId: string }>();
+  const { can } = usePermissions();
+  const canViewOpname = can(PERMISSIONS.STOCK_OPNAME_VIEW);
+  const canViewMaintenance = can(PERMISSIONS.MAINTENANCE_VIEW);
+  const canCreateMaintenance = can(PERMISSIONS.MAINTENANCE_CREATE);
+  const canManageEscalation = can(PERMISSIONS.MAINTENANCE_ESCALATION_MANAGE);
+  const { rowId, assetId } = useLocalSearchParams<{ rowId?: string; assetId?: string }>();
 
   const [detail, setDetail] = useState<AssetDetail | null>(null);
   const [pmSchedules, setPmSchedules] = useState<PmScheduleItem[]>([]);
+  const [escalationAccess, setEscalationAccess] = useState<ResolvedAssetAccess | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -92,7 +105,11 @@ export default function AssetDetailScreen() {
         }
 
         const formData = new FormData();
-        formData.append('rowId', rowId || '');
+        if (rowId) {
+          formData.append('rowId', rowId);
+        } else if (assetId) {
+          formData.append('assetId', assetId);
+        }
 
         const response = await fetch(`${API_BASE_URL}/assetdetail`, {
           method: 'POST',
@@ -135,6 +152,9 @@ export default function AssetDetailScreen() {
             fetchPmSchedules(loaded.assetId, false)
               .then(setPmSchedules)
               .catch(() => setPmSchedules([]));
+            resolveAssetEscalation(loaded.assetId)
+              .then(setEscalationAccess)
+              .catch(() => setEscalationAccess(null));
           }
         } else {
           const errMsg =
@@ -153,7 +173,7 @@ export default function AssetDetailScreen() {
         }
       }
     },
-    [rowId]
+    [rowId, assetId]
   );
 
   useEffect(() => {
@@ -355,31 +375,33 @@ export default function AssetDetailScreen() {
 
           {/* Status Verification Pills (icon + text, never color alone) */}
           <View style={styles.statusRow}>
-            <View
-              style={[
-                styles.statusPill,
-                {
-                  backgroundColor: isOpnameDone
-                    ? PaperTheme.successLight
-                    : PaperTheme.warningLight,
-                },
-              ]}
-            >
-              <Ionicons
-                name={isOpnameDone ? 'checkmark-circle' : 'time-outline'}
-                size={15}
-                color={isOpnameDone ? PaperTheme.success : PaperTheme.warning}
-              />
-              <Text
+            {canViewOpname ? (
+              <View
                 style={[
-                  styles.statusPillText,
-                  { color: isOpnameDone ? PaperTheme.success : PaperTheme.warning },
+                  styles.statusPill,
+                  {
+                    backgroundColor: isOpnameDone
+                      ? PaperTheme.successLight
+                      : PaperTheme.warningLight,
+                  },
                 ]}
-                numberOfLines={1}
               >
-                {isOpnameDone ? 'Sudah Opname' : 'Belum Opname'}
-              </Text>
-            </View>
+                <Ionicons
+                  name={isOpnameDone ? 'checkmark-circle' : 'time-outline'}
+                  size={15}
+                  color={isOpnameDone ? PaperTheme.success : PaperTheme.warning}
+                />
+                <Text
+                  style={[
+                    styles.statusPillText,
+                    { color: isOpnameDone ? PaperTheme.success : PaperTheme.warning },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {isOpnameDone ? 'Sudah Opname' : 'Belum Opname'}
+                </Text>
+              </View>
+            ) : null}
 
             <View
               style={[
@@ -442,6 +464,49 @@ export default function AssetDetailScreen() {
             label="Umur Aset"
             value={detail.umur ? `${detail.umur} tahun` : '-'}
             tabular
+            isLast
+          />
+        </View>
+
+        {/* Section: Policy Eskalasi Maintenance */}
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionHeader}>POLICY ESKALASI</Text>
+          {canManageEscalation ? (
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/escalation-config',
+                  params: { assetId: detail.assetId },
+                })
+              }
+            >
+              <Text style={styles.sectionActionLink}>Atur Policy</Text>
+            </Pressable>
+          ) : null}
+        </View>
+        <View style={styles.groupedCard}>
+          <DetailRow
+            label="Policy Aktif"
+            value={escalationAccess?.policyName || 'Belum diatur'}
+          />
+          {escalationAccess?.matchedScopeType ? (
+            <DetailRow
+              label="Sumber Aturan"
+              value={formatScopeLabel(
+                escalationAccess.matchedScopeType,
+                escalationAccess.matchedScopeValue,
+              )}
+            />
+          ) : null}
+          <DetailRow
+            label="Level Anda"
+            value={
+              escalationAccess?.isAdmin
+                ? 'ADMIN (Boleh Close)'
+                : escalationAccess?.userLevel
+                  ? `Level ${escalationAccess.userLevel} (${escalationAccess.canClose ? 'Boleh Close' : 'Tidak Boleh Close'})`
+                  : 'Tidak terdaftar di level'
+            }
             isLast
           />
         </View>
@@ -522,41 +587,47 @@ export default function AssetDetailScreen() {
       </ScrollView>
 
       {/* Docked Bottom Action Bar */}
-      <View
-        style={[
-          styles.bottomBar,
-          { paddingBottom: Math.max(insets.bottom, 14) },
-        ]}
-      >
-        <View style={styles.bottomActionsRow}>
-          <Pressable
-            onPress={() => handleOpenLogBook()}
-            style={({ pressed }) => [
-              styles.primaryButton,
-              { flex: 1.2 },
-              pressed && styles.primaryButtonPressed,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel={`Lihat Maintenance & Log Book untuk aset ${detail.assetId}`}
-          >
-            <Ionicons name="book-outline" size={18} color="#FFFFFF" />
-            <Text style={styles.primaryButtonText}>Maintenance</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => handleOpenLogBook({ tab: 'corrective', action: 'new_cm' })}
-            style={({ pressed }) => [
-              styles.dangerOutlineButton,
-              { flex: 1 },
-              pressed && { opacity: 0.8 },
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel={`Lapor kerusakan untuk aset ${detail.assetId}`}
-          >
-            <Ionicons name="warning-outline" size={18} color={PaperTheme.danger} />
-            <Text style={styles.dangerOutlineButtonText}>Lapor Rusak</Text>
-          </Pressable>
+      {canViewMaintenance || canCreateMaintenance ? (
+        <View
+          style={[
+            styles.bottomBar,
+            { paddingBottom: Math.max(insets.bottom, 14) },
+          ]}
+        >
+          <View style={styles.bottomActionsRow}>
+            {canViewMaintenance ? (
+              <Pressable
+                onPress={() => handleOpenLogBook()}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  { flex: 1.2 },
+                  pressed && styles.primaryButtonPressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={`Lihat Maintenance & Log Book untuk aset ${detail.assetId}`}
+              >
+                <Ionicons name="book-outline" size={18} color="#FFFFFF" />
+                <Text style={styles.primaryButtonText}>Maintenance</Text>
+              </Pressable>
+            ) : null}
+            {canCreateMaintenance ? (
+              <Pressable
+                onPress={() => handleOpenLogBook({ tab: 'corrective', action: 'new_cm' })}
+                style={({ pressed }) => [
+                  styles.dangerOutlineButton,
+                  { flex: 1 },
+                  pressed && { opacity: 0.8 },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={`Lapor kerusakan untuk aset ${detail.assetId}`}
+              >
+                <Ionicons name="warning-outline" size={18} color={PaperTheme.danger} />
+                <Text style={styles.dangerOutlineButtonText}>Lapor Rusak</Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
-      </View>
+      ) : null}
     </View>
   );
 }

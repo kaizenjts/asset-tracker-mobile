@@ -19,6 +19,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PERMISSIONS } from '@/constants/permissions';
+import { usePermissions } from '@/hooks/use-permissions';
 import {
   fetchSoHeaders,
   fetchSoItems,
@@ -99,6 +101,13 @@ function getConditionVisual(kondisi?: string) {
 
 export default function StockOpnameScreen() {
   const insets = useSafeAreaInsets();
+  const { can, canAny } = usePermissions();
+  const canViewOpname = can(PERMISSIONS.STOCK_OPNAME_VIEW);
+  const canWriteOpname = canAny([
+    PERMISSIONS.STOCK_OPNAME_COUNT,
+    PERMISSIONS.STOCK_OPNAME_SUBMIT,
+    PERMISSIONS.STOCK_OPNAME_VERIFY,
+  ]);
 
   // State Sesi & Lokasi
   const [headers, setHeaders] = useState<SoHeader[]>([]);
@@ -725,6 +734,41 @@ export default function StockOpnameScreen() {
       </View>
     </View>
   );
+
+  if (!canViewOpname) {
+    return (
+      <View
+        style={[
+          styles.container,
+          { alignItems: 'center', justifyContent: 'center', padding: 24 },
+        ]}
+      >
+        <Ionicons name="lock-closed-outline" size={44} color="#6E7781" />
+        <Text
+          style={{
+            marginTop: 12,
+            fontSize: 16,
+            fontWeight: '700',
+            color: '#1F2328',
+            textAlign: 'center',
+          }}
+        >
+          Akses Dibatasi
+        </Text>
+        <Text
+          style={{
+            marginTop: 6,
+            fontSize: 13,
+            color: '#57606A',
+            textAlign: 'center',
+            lineHeight: 19,
+          }}
+        >
+          Akun Anda tidak memiliki izin untuk mengakses menu Stock Opname.
+        </Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -1451,23 +1495,36 @@ export default function StockOpnameScreen() {
               />
 
               {/* Tombol Simpan */}
-              <TouchableOpacity
-                style={[styles.saveOpnameBtn, isSaving && styles.saveOpnameBtnDisabled]}
-                onPress={handleSaveVerification}
-                disabled={isSaving}
-                activeOpacity={0.85}
-                accessibilityRole="button"
-                accessibilityLabel="Simpan hasil verifikasi opname"
-              >
-                {isSaving ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <>
-                    <Ionicons name="checkmark-circle-outline" size={20} color="#FFFFFF" />
-                    <Text style={styles.saveOpnameBtnText}>Simpan Hasil Opname</Text>
-                  </>
-                )}
-              </TouchableOpacity>
+              {canWriteOpname ? (
+                <TouchableOpacity
+                  style={[styles.saveOpnameBtn, isSaving && styles.saveOpnameBtnDisabled]}
+                  onPress={handleSaveVerification}
+                  disabled={isSaving}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel="Simpan hasil verifikasi opname"
+                >
+                  {isSaving ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <>
+                      <Ionicons name="checkmark-circle-outline" size={20} color="#FFFFFF" />
+                      <Text style={styles.saveOpnameBtnText}>Simpan Hasil Opname</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              ) : (
+                <Text
+                  style={{
+                    marginTop: 12,
+                    fontSize: 12,
+                    color: '#57606A',
+                    textAlign: 'center',
+                  }}
+                >
+                  Mode lihat saja — akun Anda tidak memiliki izin untuk menyimpan hasil opname.
+                </Text>
+              )}
             </ScrollView>
           </View>
         </KeyboardAvoidingView>

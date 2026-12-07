@@ -1,79 +1,235 @@
+import React from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Tabs } from 'expo-router';
-// 1. Import library ikon bawaan Expo
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PaperTheme } from '@/constants/theme';
+import { PERMISSIONS } from '@/constants/permissions';
+import { usePermissions } from '@/hooks/use-permissions';
+import { QrScannerProvider, useQrScanner } from '@/hooks/use-qr-scanner';
 
-export default function MainLayout() {
+function CenterScanTabButton() {
+  const { openScanner } = useQrScanner();
+
+  return (
+    <View style={styles.centerSlot}>
+      <Pressable
+        onPress={openScanner}
+        style={({ pressed }) => [
+          styles.centerButtonWrapper,
+          pressed && styles.centerButtonPressed,
+        ]}
+        accessibilityRole="button"
+        accessibilityLabel="Scan QR Aset"
+        accessibilityHint="Buka kamera untuk memindai stiker QR atau barcode aset"
+        hitSlop={6}
+      >
+        <View style={styles.centerCircle}>
+          <Ionicons name="qr-code-outline" size={25} color="#FFFFFF" />
+        </View>
+        <Text style={styles.centerLabel} numberOfLines={1}>
+          Scan
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function MainTabs() {
   const insets = useSafeAreaInsets();
   const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
+  const { can } = usePermissions();
+  const canViewOpname = can(PERMISSIONS.STOCK_OPNAME_VIEW);
+  const canViewMaintenance = can(PERMISSIONS.MAINTENANCE_VIEW);
 
   return (
     <Tabs
       screenOptions={{
         headerShown: true,
         headerStyle: {
-          backgroundColor: '#FFFFFF',
-          borderBottomWidth: 1,
-          borderBottomColor: '#E1E4E8',
+          backgroundColor: PaperTheme.topBarBg,
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: PaperTheme.borderColor,
           elevation: 0,
           shadowOpacity: 0,
         },
-        headerTintColor: '#1F2328',
+        headerTintColor: PaperTheme.textPrimary,
         headerTitleStyle: {
-          color: '#1F2328',
+          color: PaperTheme.textPrimary,
           fontWeight: '700',
           fontSize: 17,
         },
         tabBarStyle: {
-          backgroundColor: '#FFFFFF',
-          borderTopWidth: 1,
-          borderTopColor: '#E1E4E8',
+          backgroundColor: PaperTheme.topBarBg,
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: PaperTheme.borderColor,
           paddingTop: 6,
           paddingBottom: bottomInset,
           height: 58 + bottomInset,
+          overflow: 'visible',
         },
-        tabBarActiveTintColor: '#0969DA',
-        tabBarInactiveTintColor: '#656D76',
+        tabBarItemStyle: {
+          paddingHorizontal: 0,
+        },
+        tabBarLabelStyle: {
+          fontSize: 10,
+          fontWeight: '600',
+          marginTop: 1,
+        },
+        tabBarActiveTintColor: PaperTheme.accentColor,
+        tabBarInactiveTintColor: PaperTheme.textMuted,
       }}
     >
-      {/* Tombol 1: Beranda */}
+      {/* 1. Beranda */}
       <Tabs.Screen
         name="beranda"
         options={{
           title: 'Beranda',
           headerTitle: 'Dashboard Aset',
-          // Pasang ikon Rumah (Home)
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="home" size={size} color={typeof color === 'string' ? color : undefined} />
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? 'home' : 'home-outline'}
+              size={22}
+              color={typeof color === 'string' ? color : undefined}
+            />
           ),
         }}
       />
 
-      {/* Tombol 2: List Asset */}
+      {/* 2. List Asset */}
       <Tabs.Screen
         name="list-asset"
         options={{
-          title: 'List Asset',
+          title: 'Aset',
           headerTitle: 'Daftar Aset',
-          // Pasang ikon Daftar (List)
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="list" size={size} color={typeof color === 'string' ? color : undefined} />
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? 'cube' : 'cube-outline'}
+              size={22}
+              color={typeof color === 'string' ? color : undefined}
+            />
           ),
         }}
       />
 
-      {/* Tombol 3: Stock Opname */}
+      {/* 3. Center Elevated Scan QR Trigger */}
+      <Tabs.Screen
+        name="scan-trigger"
+        options={{
+          title: 'Scan',
+          tabBarLabel: () => null,
+          tabBarButton: () => <CenterScanTabButton />,
+        }}
+        listeners={{
+          tabPress: (e) => {
+            e.preventDefault();
+          },
+        }}
+      />
+
+      {/* 4. Maintenance (Global Logbook) */}
+      <Tabs.Screen
+        name="maintenance"
+        options={{
+          href: canViewMaintenance ? '/(main)/maintenance' : null,
+          title: 'Maintenance',
+          headerTitle: 'Maintenance & Log Book',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? 'construct' : 'construct-outline'}
+              size={22}
+              color={typeof color === 'string' ? color : undefined}
+            />
+          ),
+        }}
+      />
+
+      {/* 5. Stock Opname */}
       <Tabs.Screen
         name="stock-opname"
         options={{
-          title: 'Stock Opname',
+          href: canViewOpname ? '/(main)/stock-opname' : null,
+          title: 'Opname',
           headerTitle: 'Proses Stock Opname',
-          // Pasang ikon Pindai / Kotak Aset (Barcode/Qr)
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="qr-code" size={size} color={typeof color === 'string' ? color : undefined} />
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? 'clipboard' : 'clipboard-outline'}
+              size={22}
+              color={typeof color === 'string' ? color : undefined}
+            />
+          ),
+        }}
+      />
+
+      {/* 6. Profil */}
+      <Tabs.Screen
+        name="profil"
+        options={{
+          title: 'Profil',
+          headerTitle: 'Profil Pengguna',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? 'person' : 'person-outline'}
+              size={22}
+              color={typeof color === 'string' ? color : undefined}
+            />
           ),
         }}
       />
     </Tabs>
   );
 }
+
+export default function MainLayout() {
+  return (
+    <QrScannerProvider>
+      <MainTabs />
+    </QrScannerProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  centerSlot: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
+  centerButtonWrapper: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: -14,
+    minWidth: 56,
+  },
+  centerButtonPressed: {
+    transform: [{ scale: 0.94 }],
+    opacity: 0.92,
+  },
+  centerCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: PaperTheme.accentColor,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 3,
+    borderColor: '#FFFFFF',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#0969DA',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.28,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 6,
+      },
+      default: {},
+    }),
+  },
+  centerLabel: {
+    marginTop: 2,
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: PaperTheme.accentColor,
+  },
+});
