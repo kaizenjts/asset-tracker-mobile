@@ -1,4 +1,3 @@
-import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import { registerDeviceToken } from './logBookService';
 import { isRunningInExpoGo } from 'expo';
@@ -127,7 +126,6 @@ export async function registerForPushNotificationsAsync(userId?: string): Promis
     try {
       const deviceToken = await Notifications.getDevicePushTokenAsync();
       tokenStr = deviceToken.data;
-      console.log('[FCM] Berhasil mendapatkan Native Device Push Token:', tokenStr);
     } catch (err) {
       console.warn('[FCM] Fallback ke getExpoPushTokenAsync:', err);
       try {
@@ -182,12 +180,20 @@ export function setupNotificationListeners(
       console.log('[FCM] Notifikasi diterima (foreground):', notification.request.content.title);
     });
 
-    const responseSub = Notifications.addNotificationResponseReceivedListener(response => {
+    let handledResponse: string | undefined;
+    const navigateFromResponse = (response: import('expo-notifications').NotificationResponse) => {
+      const responseKey = response.notification.request.identifier + ':' + response.actionIdentifier;
+      if (responseKey === handledResponse) return;
       const data = response.notification.request.content.data;
       if (data?.screen && onNavigate) {
+        handledResponse = responseKey;
+        Notifications.clearLastNotificationResponse();
         onNavigate(String(data.screen), data.filter ? String(data.filter) : undefined);
       }
-    });
+    };
+    const responseSub = Notifications.addNotificationResponseReceivedListener(navigateFromResponse);
+    const initialResponse = Notifications.getLastNotificationResponse();
+    if (initialResponse) navigateFromResponse(initialResponse);
 
     return () => {
       foregroundSub.remove();

@@ -18,6 +18,7 @@ import { PaperTheme } from '@/constants/theme';
 import { fetchLogBookDue, LogBookDueItem } from '../../services/logBookService';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useQrScanner } from '@/hooks/use-qr-scanner';
+import { useOfflineSync } from '@/services/offline/offlineContext';
 
 interface DashboardSummary {
   totalAsset: number;
@@ -163,6 +164,14 @@ export default function BerandaScreen() {
   });
 
   const { can, refreshPermissions, clearPermissions } = usePermissions();
+  const {
+    isOnline,
+    isSyncing,
+    authExpired,
+    queueSummary,
+    onUserLoggedOut,
+    refreshQueueSummary,
+  } = useOfflineSync();
   const canViewOpname = can(PERMISSIONS.STOCK_OPNAME_VIEW);
   const canViewMaintenance = can(PERMISSIONS.MAINTENANCE_VIEW);
   const canManageEscalation = can(PERMISSIONS.MAINTENANCE_ESCALATION_MANAGE);
@@ -197,6 +206,11 @@ export default function BerandaScreen() {
       const storedUser = await SecureStore.getItemAsync('user_id');
       if (storedUser) {
         setUserName(storedUser);
+      }
+      refreshQueueSummary().catch(() => {});
+      if (!isOnline) {
+        hasLoadedOnce.current = true;
+        return;
       }
       refreshPermissions().catch(() => {});
 
@@ -339,13 +353,17 @@ export default function BerandaScreen() {
 
       hasLoadedOnce.current = true;
     } catch (error) {
-      console.error('Gagal memuat data dashboard dari server:', error);
-      setErrorMessage('Koneksi ke server gagal. Periksa jaringan lalu coba lagi.');
+      if (isOnline) {
+        console.error('Gagal memuat data dashboard dari server:', error);
+        setErrorMessage('Koneksi ke server gagal. Periksa jaringan lalu coba lagi.');
+      } else {
+        setErrorMessage(null);
+      }
     } finally {
       setIsInitialLoading(false);
       setIsRefreshing(false);
     }
-  }, []);
+  }, [isOnline, refreshPermissions, refreshQueueSummary]);
 
   useFocusEffect(
     useCallback(() => {
@@ -432,20 +450,49 @@ export default function BerandaScreen() {
     }
   };
 
+  const performLogout = async (purgeUnsynced: boolean) => {
+    await onUserLoggedOut({ purgeUnsynced });
+    await Promise.all([
+      SecureStore.deleteItemAsync('user_token'),
+      SecureStore.deleteItemAsync('user_role'),
+      SecureStore.deleteItemAsync('user_permissions'),
+    ]);
+    clearPermissions();
+    router.replace('/');
+  };
+
   const handleLogoutPress = () => {
+    if (queueSummary.pendingTotal > 0) {
+      Alert.alert(
+        'Masih Ada Antrean Offline',
+        `Terdapat ${queueSummary.pendingTotal} checklist/temuan yang belum tersinkronisasi untuk akun ini.\n\n• Simpan Terisolasi: antrean tetap aman dan hanya dapat dilihat saat akun ini login kembali.\n• Hapus & Keluar: hapus seluruh draft, antrean, dan foto lokal akun ini dari perangkat.`,
+        [
+          { text: 'Batal', style: 'cancel' },
+          {
+            text: 'Simpan Terisolasi & Keluar',
+            onPress: () => {
+              performLogout(false);
+            },
+          },
+          {
+            text: 'Hapus Antrean & Keluar',
+            style: 'destructive',
+            onPress: () => {
+              performLogout(true);
+            },
+          },
+        ],
+      );
+      return;
+    }
+
     Alert.alert('Keluar Akun', 'Apakah Anda yakin ingin logout dari akun AssetTracker?', [
       { text: 'Batal', style: 'cancel' },
       {
         text: 'Keluar',
         style: 'destructive',
-        onPress: async () => {
-          await Promise.all([
-            SecureStore.deleteItemAsync('user_token'),
-            SecureStore.deleteItemAsync('user_role'),
-            SecureStore.deleteItemAsync('user_permissions'),
-          ]);
-          clearPermissions();
-          router.replace('/');
+        onPress: () => {
+          performLogout(false);
         },
       },
     ]);
@@ -547,6 +594,69 @@ export default function BerandaScreen() {
           </Pressable>
         </View>
       </View>
+
+      {/* 1b. Offline / Sync Queue Status Banner */}
+      {!isOnline || queueSummary.pendingTotal > 0 || authExpired || isSyncing ? (
+        <Pressable
+          style={({ pressed }) => [
+            styles.offlineStatusBanner,
+            authExpired || queueSummary.conflictCount > 0 || queueSummary.errorCount > 0
+              ? styles.offlineStatusBannerDanger
+              : !isOnline
+                ? styles.offlineStatusBannerWarning
+                : styles.offlineStatusBannerInfo,
+            pressed && styles.cardPressed,
+          ]}
+          onPress={() => router.push('/offline-queue')}
+          accessibilityRole="button"
+          accessibilityLabel="Buka status antrean sinkronisasi offline"
+        >
+          <Ionicons
+            name={
+              authExpired
+                ? 'key-outline'
+                : !isOnline
+                  ? 'cloud-offline-outline'
+                  : isSyncing
+                    ? 'sync-outline'
+                    : queueSummary.conflictCount > 0 || queueSummary.errorCount > 0
+                      ? 'alert-circle-outline'
+                      : 'cloud-upload-outline'
+            }
+            size={18}
+            color={
+              authExpired || queueSummary.conflictCount > 0 || queueSummary.errorCount > 0
+                ? PaperTheme.danger
+                : !isOnline
+                  ? PaperTheme.warning
+                  : PaperTheme.accentColor
+            }
+          />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.offlineStatusTitle} numberOfLines={1}>
+              {authExpired
+                ? 'Sesi Berakhir — Login untuk Sinkronisasi'
+                : !isOnline
+                  ? 'Mode Offline Aktif'
+                  : isSyncing
+                    ? 'Menyinkronkan Antrean Offline...'
+                    : queueSummary.conflictCount > 0
+                      ? `${queueSummary.conflictCount} Konflik Sinkronisasi`
+                      : queueSummary.errorCount > 0
+                        ? `${queueSummary.errorCount} Antrean Gagal Sinkron`
+                        : `${queueSummary.pendingTotal} Antrean Menunggu Sinkronisasi`}
+            </Text>
+            <Text style={styles.offlineStatusSub} numberOfLines={1}>
+              {!isOnline
+                ? queueSummary.pendingTotal > 0
+                  ? `${queueSummary.pendingTotal} item tersimpan aman di perangkat • Ketuk untuk lihat`
+                  : 'Checklist & Temuan tetap bisa diisi dari cache lokal'
+                : 'Ketuk untuk melihat antrean, detail error, atau sinkronisasi manual'}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={PaperTheme.textMuted} />
+        </Pressable>
+      ) : null}
 
       {/* 2. Inline Error Recovery Banner */}
       {errorMessage ? (
@@ -1878,5 +1988,37 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: 'center',
     lineHeight: 17,
+  },
+  offlineStatusBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 14,
+    borderWidth: 1,
+    marginBottom: 12,
+  },
+  offlineStatusBannerWarning: {
+    backgroundColor: PaperTheme.warningLight,
+    borderColor: PaperTheme.warning,
+  },
+  offlineStatusBannerDanger: {
+    backgroundColor: PaperTheme.dangerLight,
+    borderColor: PaperTheme.danger,
+  },
+  offlineStatusBannerInfo: {
+    backgroundColor: PaperTheme.accentLight,
+    borderColor: PaperTheme.accentBorder,
+  },
+  offlineStatusTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: PaperTheme.textPrimary,
+  },
+  offlineStatusSub: {
+    fontSize: 11,
+    color: PaperTheme.textSecondary,
+    marginTop: 1,
   },
 });

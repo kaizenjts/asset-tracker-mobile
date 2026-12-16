@@ -222,6 +222,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
     tab: initialTab,
     action: initialAction,
     view: initialView,
+    scheduleId: linkedScheduleId,
   } = useLocalSearchParams<{
     rowId?: string;
     assetId?: string;
@@ -230,6 +231,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
     tab?: string;
     action?: string;
     view?: string;
+    scheduleId?: string;
   }>();
 
   const isGlobalMode = !assetId && !rowId;
@@ -554,6 +556,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
   const displayedSchedules = useMemo(() => {
     if (activeTab === 'corrective') return [];
     return schedules.filter((s) => {
+      if (linkedScheduleId && s.scheduleId !== linkedScheduleId) return false;
       if (selectedFilter === 'all') return true;
       if (selectedFilter === 'on_hold') {
         return (s.activeStatus || '').toUpperCase() === 'ON_HOLD';
@@ -567,10 +570,11 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
       }
       return true;
     });
-  }, [schedules, activeTab, selectedFilter]);
+  }, [schedules, activeTab, selectedFilter, linkedScheduleId]);
 
   const displayedHeaders = useMemo(() => {
     return headers.filter((h) => {
+      if (linkedScheduleId && h.scheduleId !== linkedScheduleId) return false;
       if (activeTab === 'preventive' && h.maintenanceType !== 'PREVENTIVE') return false;
       if (activeTab === 'corrective' && h.maintenanceType !== 'CORRECTIVE') return false;
       if (selectedFilter === 'all') return true;
@@ -585,7 +589,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
       }
       return true;
     });
-  }, [headers, activeTab, selectedFilter]);
+  }, [headers, activeTab, selectedFilter, linkedScheduleId]);
 
   const displayedCalendarEvents = useMemo(() => {
     return calendarEvents.filter((ev) => {

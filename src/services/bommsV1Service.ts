@@ -229,6 +229,7 @@ export interface CreateWorkOrderV1Payload {
   description: string;
   title?: string;
   pic?: string;
+  clientRequestId?: string;
 }
 
 export interface WorkOrderV1Item {
@@ -266,6 +267,38 @@ export interface ListWorkOrdersV1Params {
   search?: string;
   page?: number;
   limit?: number;
+}
+
+export interface ChecklistTemplateItem {
+  itemId: number;
+  templateId: number;
+  sortOrder: number;
+  label: string;
+  inputType: ChecklistInputType;
+  minValue: number | null;
+  maxValue: number | null;
+  unit: string | null;
+  requirePhotoAlways: 'Y' | 'N';
+  requirePhotoOnFail: 'Y' | 'N';
+  defaultPriority: WorkOrderPriority;
+  defaultCategory: string | null;
+  isActive: 'Y' | 'N';
+}
+
+export interface ChecklistTemplate {
+  templateId: number;
+  buildingId: number | null;
+  buildingName: string;
+  code: string;
+  name: string;
+  department: string;
+  targetType: 'ASSET' | 'LOCATION';
+  requireQrScan: 'Y' | 'N';
+  autoVerifyOnPass: 'Y' | 'N';
+  autoCreateFinding: 'Y' | 'N';
+  description: string;
+  isActive: 'Y' | 'N';
+  items: ChecklistTemplateItem[];
 }
 
 export interface ChecklistScheduleItem {
@@ -376,12 +409,14 @@ export interface ListChecklistRunsParams {
 
 export interface StartChecklistRunPayload {
   scheduleId?: number;
+  scheduledDate?: string;
   templateId?: number;
   buildingId?: number;
   locationId?: number;
   assetId?: string;
   scannedQr?: string;
   qrOverrideReason?: string;
+  clientRequestId?: string;
 }
 
 export interface SaveChecklistRunItemInput {
@@ -419,6 +454,24 @@ export class BommsV1Error extends Error {
     this.status = status;
     this.isUnauthorized = status === 401;
   }
+}
+
+export function isOfflineNetworkError(error: unknown): boolean {
+  if (error instanceof BommsV1Error) {
+    return false;
+  }
+  if (!error) return false;
+  const msg = String((error as { message?: unknown })?.message ?? error).toLowerCase();
+  return (
+    msg.includes('network request failed') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('network error') ||
+    msg.includes('timeout') ||
+    msg.includes('aborted') ||
+    msg.includes('offline') ||
+    msg.includes('internet') ||
+    error instanceof TypeError
+  );
 }
 
 async function requireAuthToken(): Promise<string> {
@@ -566,6 +619,54 @@ function mapWorkOrder(raw: any): WorkOrderV1Item {
     reportedDate: String(raw?.reportedDate ?? raw?.tglTransaksi ?? '').trim(),
     slaResponseDueAt: raw?.slaResponseDueAt ? String(raw.slaResponseDueAt).trim() : null,
     slaResolutionDueAt: raw?.slaResolutionDueAt ? String(raw.slaResolutionDueAt).trim() : null,
+  };
+}
+
+function mapChecklistTemplateItem(raw: any): ChecklistTemplateItem {
+  const inputRaw = String(raw?.inputType ?? 'PASS_FAIL').trim().toUpperCase();
+  const inputType: ChecklistInputType =
+    inputRaw === 'NUMERIC_RANGE' || inputRaw === 'TEXT' ? inputRaw : 'PASS_FAIL';
+  const prioRaw = String(raw?.defaultPriority ?? 'MEDIUM').trim().toUpperCase();
+  const defaultPriority: WorkOrderPriority =
+    prioRaw === 'LOW' || prioRaw === 'MEDIUM' || prioRaw === 'HIGH' || prioRaw === 'CRITICAL'
+      ? prioRaw
+      : 'MEDIUM';
+  return {
+    itemId: Number(raw?.itemId ?? 0),
+    templateId: Number(raw?.templateId ?? 0),
+    sortOrder: Number(raw?.sortOrder ?? 0) || 0,
+    label: String(raw?.label ?? '').trim(),
+    inputType,
+    minValue: toNullableNumber(raw?.minValue),
+    maxValue: toNullableNumber(raw?.maxValue),
+    unit: raw?.unit ? String(raw.unit).trim() : null,
+    requirePhotoAlways: toYN(raw?.requirePhotoAlways, 'N'),
+    requirePhotoOnFail: toYN(raw?.requirePhotoOnFail, 'Y'),
+    defaultPriority,
+    defaultCategory: raw?.defaultCategory ? String(raw.defaultCategory).trim() : null,
+    isActive: toYN(raw?.isActive, 'Y'),
+  };
+}
+
+function mapChecklistTemplate(raw: any): ChecklistTemplate {
+  const targetRaw = String(raw?.targetType ?? 'LOCATION').trim().toUpperCase();
+  const items = Array.isArray(raw?.items)
+    ? raw.items.map(mapChecklistTemplateItem).sort((a: ChecklistTemplateItem, b: ChecklistTemplateItem) => a.sortOrder - b.sortOrder)
+    : [];
+  return {
+    templateId: Number(raw?.templateId ?? 0),
+    buildingId: toNullableNumber(raw?.buildingId),
+    buildingName: String(raw?.buildingName ?? '').trim(),
+    code: String(raw?.code ?? '').trim(),
+    name: String(raw?.name ?? 'Checklist').trim(),
+    department: String(raw?.department ?? 'GENERAL').trim().toUpperCase(),
+    targetType: targetRaw === 'ASSET' ? 'ASSET' : 'LOCATION',
+    requireQrScan: toYN(raw?.requireQrScan, 'Y'),
+    autoVerifyOnPass: toYN(raw?.autoVerifyOnPass, 'Y'),
+    autoCreateFinding: toYN(raw?.autoCreateFinding, 'Y'),
+    description: String(raw?.description ?? '').trim(),
+    isActive: toYN(raw?.isActive, 'Y'),
+    items,
   };
 }
 
@@ -855,10 +956,14 @@ export async function uploadWorkOrderPhotosV1(
   rowId: number | string,
   phase: PhotoPhase,
   files: LocalPhotoFile[],
-): Promise<{ ok: boolean; message: string; uploadedCount: number }> {
+  clientPhotoIds?: string[],
+): Promise<{ ok: boolean; message: string; uploadedCount: number; photos: Array<{ id: number; clientPhotoId?: string | null }> }> {
   const token = await requireAuthToken();
   const formData = new FormData();
   formData.append('phase', phase);
+  if (clientPhotoIds && clientPhotoIds.length > 0) {
+    formData.append('clientPhotoIds', JSON.stringify(clientPhotoIds));
+  }
   for (const file of files) {
     formData.append('photos', {
       uri: file.uri,
@@ -891,7 +996,19 @@ export async function uploadWorkOrderPhotosV1(
     ok: true,
     message: data?.message ? String(data.message) : 'Foto berhasil diunggah',
     uploadedCount: photos.length || files.length,
+    photos: photos.map((p: any) => ({
+      id: Number(p?.id ?? 0),
+      clientPhotoId: p?.clientPhotoId ? String(p.clientPhotoId) : null,
+    })),
   };
+}
+
+export async function listChecklistTemplates(
+  buildingId?: number,
+): Promise<ChecklistTemplate[]> {
+  const qs = buildQueryString({ buildingId });
+  const data = await requestV1Json<any>(`/api/v1/checklists/templates${qs}`);
+  return extractArray(data).map(mapChecklistTemplate);
 }
 
 export async function listChecklistSchedules(
@@ -900,6 +1017,67 @@ export async function listChecklistSchedules(
   const qs = buildQueryString({ buildingId });
   const data = await requestV1Json<any>(`/api/v1/checklists/schedules${qs}`);
   return extractArray(data).map(mapChecklistSchedule);
+}
+
+export interface OperationalAlert {
+  alertId: number;
+  buildingId: number;
+  buildingName: string;
+  kind: 'SLA_RESPONSE' | 'SLA_RESOLUTION' | 'CHECKLIST_OVERDUE' | 'PM_OVERDUE';
+  severity: 'WARNING' | 'BREACH' | 'OVERDUE';
+  mobileScreen: 'complaint' | 'work-order' | 'checklist-run' | 'checklist-schedule' | 'pm-schedule';
+  mobileTarget: string;
+  targetDate: string | null;
+  createdAt: string;
+  readAt: string | null;
+}
+
+export function listOperationalAlerts(beforeId?: number) {
+  return requestV1Json<{ items: OperationalAlert[]; nextBeforeId: number | null }>(
+    `/api/v1/operational-alerts${buildQueryString({ beforeId })}`,
+  );
+}
+
+export function readOperationalAlert(alertId: string) {
+  return requestV1Json<OperationalAlert>(`/api/v1/operational-alerts/${alertId}/read`, { method: 'PATCH' });
+}
+
+interface StaffTicketPreview {
+  title: string;
+  description: string;
+  status: string;
+}
+
+export async function getOperationalAlertSubject(alert: OperationalAlert) {
+  const target = encodeURIComponent(alert.mobileTarget);
+  switch (alert.mobileScreen) {
+    case 'complaint': {
+      const { complaint } = await requestV1Json<{ complaint: StaffTicketPreview }>(
+        `/api/v1/complaints/${target}`,
+      );
+      return { title: complaint.title, status: complaint.status, description: complaint.description };
+    }
+    case 'work-order': {
+      const { workOrder } = await requestV1Json<{ workOrder: StaffTicketPreview }>(
+        `/api/v1/work-orders/${target}`,
+      );
+      return { title: workOrder.title, status: workOrder.status, description: workOrder.description };
+    }
+    case 'pm-schedule': {
+      const pm = await requestV1Json<{
+        title: string | null; nextDueDate: string | null; pic: string | null;
+        assetDescription: string | null; assetId: string; isActive: string;
+      }>(`/api/v1/operations/pm-schedules/${target}`);
+      return {
+        title: pm.title || pm.assetDescription || pm.assetId,
+        status: pm.isActive === 'Y' ? 'Aktif' : 'Nonaktif',
+        description: [pm.assetId, pm.nextDueDate && `Tenggat saat ini ${pm.nextDueDate}`,
+          pm.pic && `PIC ${pm.pic}`].filter(Boolean).join(' · '),
+        assetId: pm.assetId,
+      };
+    }
+    default: return null;
+  }
 }
 
 export async function listChecklistRuns(
@@ -973,12 +1151,13 @@ export async function getChecklistRun(runId: number | string): Promise<Checklist
 export async function saveChecklistRunItems(
   runId: number | string,
   items: SaveChecklistRunItemInput[],
+  clientRequestId?: string,
 ): Promise<ChecklistRunDetail> {
   const data = await requestV1Json<any>(
     `/api/v1/checklists/runs/${encodeURIComponent(String(runId))}/items`,
     {
       method: 'PATCH',
-      body: { items },
+      body: clientRequestId ? { items, clientRequestId } : { items },
     },
   );
   const rawRun = data?.run ?? data;
@@ -1006,11 +1185,21 @@ export async function uploadChecklistRunPhotos(
   runId: number | string,
   files: LocalPhotoFile[],
   runItemId?: number | null,
+  options?: {
+    templateItemId?: number | null;
+    clientPhotoIds?: string[];
+  },
 ): Promise<ChecklistPhotoItem[]> {
   const token = await requireAuthToken();
   const formData = new FormData();
   if (runItemId !== undefined && runItemId !== null) {
     formData.append('runItemId', String(runItemId));
+  }
+  if (options?.templateItemId !== undefined && options.templateItemId !== null) {
+    formData.append('templateItemId', String(options.templateItemId));
+  }
+  if (options?.clientPhotoIds && options.clientPhotoIds.length > 0) {
+    formData.append('clientPhotoIds', JSON.stringify(options.clientPhotoIds));
   }
   for (const file of files) {
     formData.append('photos', {
@@ -1045,12 +1234,20 @@ export async function uploadChecklistRunPhotos(
 export async function submitChecklistRun(
   runId: number | string,
   items?: SaveChecklistRunItemInput[],
+  clientSubmitId?: string,
 ): Promise<SubmitChecklistRunResponse> {
+  const payload: Record<string, unknown> = {};
+  if (items && items.length > 0) {
+    payload.items = items;
+  }
+  if (clientSubmitId) {
+    payload.clientSubmitId = clientSubmitId;
+  }
   const data = await requestV1Json<any>(
     `/api/v1/checklists/runs/${encodeURIComponent(String(runId))}/submit`,
     {
       method: 'POST',
-      body: items && items.length > 0 ? { items } : {},
+      body: payload,
     },
   );
   const rawRun = data?.run ?? data;

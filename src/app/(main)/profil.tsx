@@ -17,6 +17,7 @@ import { ALL_PERMISSIONS, PERMISSIONS, Permission } from '@/constants/permission
 import { PaperTheme } from '@/constants/theme';
 import { usePermissions } from '@/hooks/use-permissions';
 import { fetchCurrentUserInfo } from '@/services/escalationService';
+import { useOfflineSync } from '@/services/offline/offlineContext';
 
 const getInitials = (name: string) => {
   const cleaned = (name || '').trim();
@@ -60,10 +61,12 @@ const PERMISSION_LABELS: Record<Permission, string> = {
   [PERMISSIONS.COMPLAINT_TRIAGE]: 'Triage Komplain Tenant',
   [PERMISSIONS.COMPLAINT_CLOSE]: 'Tutup Komplain Tenant',
   [PERMISSIONS.SLA_MANAGE]: 'Kelola Kebijakan SLA',
+  [PERMISSIONS.REPORT_VIEW]: 'Lihat Laporan Operasional Bulanan',
 };
 
 export default function ProfilScreen() {
   const { permissions, isAdmin, can, refreshPermissions, clearPermissions } = usePermissions();
+  const { isOnline, queueSummary, onUserLoggedOut, refreshQueueSummary } = useOfflineSync();
   const [userName, setUserName] = useState('Pengguna');
   const [roleLabel, setRoleLabel] = useState<'ADMIN' | 'USER'>('USER');
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -95,13 +98,14 @@ export default function ProfilScreen() {
           setRoleLabel(me.role);
         }
         await refreshPermissions();
+        await refreshQueueSummary();
       } catch {
         // Fallback to cached user info already loaded
       } finally {
         setIsRefreshing(false);
       }
     },
-    [refreshPermissions],
+    [refreshPermissions, refreshQueueSummary],
   );
 
   useFocusEffect(
@@ -115,21 +119,44 @@ export default function ProfilScreen() {
     Alert.alert('Hak Akses Diperbarui', 'Data profil dan izin akun Anda telah disinkronkan.');
   };
 
+  const performLogout = async (purgeUnsynced: boolean) => {
+    await onUserLoggedOut({ purgeUnsynced });
+    await Promise.all([
+      SecureStore.deleteItemAsync('user_token'),
+      SecureStore.deleteItemAsync('user_role'),
+      SecureStore.deleteItemAsync('user_permissions'),
+    ]);
+    clearPermissions();
+    router.replace('/');
+  };
+
   const handleLogoutPress = () => {
+    if (queueSummary.pendingTotal > 0) {
+      Alert.alert(
+        'Masih Ada Antrean Offline',
+        `Terdapat ${queueSummary.pendingTotal} draft/antrean offline yang belum tersinkron. Pilih cara keluar akun:`,
+        [
+          { text: 'Batal', style: 'cancel' },
+          {
+            text: 'Simpan Terisolasi & Keluar',
+            onPress: () => performLogout(false),
+          },
+          {
+            text: 'Hapus Antrean & Keluar',
+            style: 'destructive',
+            onPress: () => performLogout(true),
+          },
+        ],
+      );
+      return;
+    }
+
     Alert.alert('Keluar Akun', 'Apakah Anda yakin ingin logout dari akun AssetTracker?', [
       { text: 'Batal', style: 'cancel' },
       {
         text: 'Keluar',
         style: 'destructive',
-        onPress: async () => {
-          await Promise.all([
-            SecureStore.deleteItemAsync('user_token'),
-            SecureStore.deleteItemAsync('user_role'),
-            SecureStore.deleteItemAsync('user_permissions'),
-          ]);
-          clearPermissions();
-          router.replace('/');
-        },
+        onPress: () => performLogout(true),
       },
     ]);
   };
@@ -184,6 +211,61 @@ export default function ProfilScreen() {
       {/* 2. Quick Access Menu */}
       <Text style={styles.sectionTitle}>MENU & PENGATURAN</Text>
       <View style={styles.menuCard}>
+        <Pressable
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.menuRow, pressed && styles.rowPressed]}
+          onPress={() => router.push('/offline-queue')}
+        >
+          <View
+            style={[
+              styles.menuIconBox,
+              {
+                backgroundColor:
+                  queueSummary.errorCount + queueSummary.conflictCount > 0
+                    ? PaperTheme.dangerLight
+                    : !isOnline || queueSummary.pendingTotal > 0
+                      ? PaperTheme.warningLight
+                      : PaperTheme.accentLight,
+              },
+            ]}
+          >
+            <Ionicons
+              name={isOnline ? 'cloud-done-outline' : 'cloud-offline-outline'}
+              size={20}
+              color={
+                queueSummary.errorCount + queueSummary.conflictCount > 0
+                  ? PaperTheme.danger
+                  : !isOnline || queueSummary.pendingTotal > 0
+                    ? PaperTheme.warning
+                    : PaperTheme.accentColor
+              }
+            />
+          </View>
+          <View style={styles.menuTextGroup}>
+            <Text style={styles.menuTitle}>Antrean & Mode Offline</Text>
+            <Text style={styles.menuSubtitle}>
+              {isOnline ? 'Online' : 'Offline'} •{' '}
+              {queueSummary.pendingTotal > 0
+                ? `${queueSummary.pendingTotal} antrean/draft menunggu`
+                : 'Semua data tersinkron'}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={PaperTheme.textMuted} />
+        </Pressable>
+        <View style={styles.divider} />
+        <Pressable
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.menuRow, pressed && styles.rowPressed]}
+          onPress={() => router.push('/operational-alerts')}
+        >
+          <View style={[styles.menuIconBox, { backgroundColor: PaperTheme.warningLight }]}>
+            <Ionicons name="notifications-outline" size={20} color={PaperTheme.warning} />
+          </View>
+          <View style={styles.menuTextGroup}>
+            <Text style={styles.menuTitle}>Peringatan Operasional</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={PaperTheme.textMuted} />
+        </Pressable>
         {canManageEscalation ? (
           <>
             <Pressable
@@ -228,6 +310,22 @@ export default function ProfilScreen() {
 
         {canViewOpname ? (
           <>
+            <Pressable
+              style={({ pressed }) => [styles.menuRow, pressed && styles.rowPressed]}
+              onPress={() => router.push('/(main)/stock-opname')}
+              accessibilityRole="button"
+              accessibilityLabel="Proses Stock Opname"
+            >
+              <View style={[styles.menuIconBox, { backgroundColor: PaperTheme.accentLight }]}>
+                <Ionicons name="clipboard-outline" size={18} color={PaperTheme.accentColor} />
+              </View>
+              <View style={styles.menuTextGroup}>
+                <Text style={styles.menuTitle}>Stock Opname</Text>
+                <Text style={styles.menuSubtitle}>Lakukan penghitungan & verifikasi aset</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={PaperTheme.textMuted} />
+            </Pressable>
+            <View style={styles.divider} />
             <Pressable
               style={({ pressed }) => [styles.menuRow, pressed && styles.rowPressed]}
               onPress={() => router.push('/report-kertas-kerja')}

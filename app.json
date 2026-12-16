@@ -59,7 +59,8 @@
           "icon": "./assets/images/icon.png",
           "color": "#d69426"
         }
-      ]
+      ],
+      "expo-sqlite"
     ],
     "experiments": {
       "typedRoutes": true,

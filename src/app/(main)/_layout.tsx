@@ -1,6 +1,6 @@
 import React from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Tabs } from 'expo-router';
+import { router, Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PaperTheme } from '@/constants/theme';
@@ -39,7 +39,6 @@ function MainTabs() {
   const insets = useSafeAreaInsets();
   const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
   const { can } = usePermissions();
-  const canViewOpname = can(PERMISSIONS.STOCK_OPNAME_VIEW);
   const canViewMaintenance = can(PERMISSIONS.MAINTENANCE_VIEW);
 
   return (
@@ -144,24 +143,7 @@ function MainTabs() {
         }}
       />
 
-      {/* 5. Stock Opname */}
-      <Tabs.Screen
-        name="stock-opname"
-        options={{
-          href: canViewOpname ? '/(main)/stock-opname' : null,
-          title: 'Opname',
-          headerTitle: 'Proses Stock Opname',
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons
-              name={focused ? 'clipboard' : 'clipboard-outline'}
-              size={22}
-              color={typeof color === 'string' ? color : undefined}
-            />
-          ),
-        }}
-      />
-
-      {/* 6. Profil */}
+      {/* 5. Profil */}
       <Tabs.Screen
         name="profil"
         options={{
@@ -173,6 +155,36 @@ function MainTabs() {
               size={22}
               color={typeof color === 'string' ? color : undefined}
             />
+          ),
+        }}
+      />
+
+      {/* Hidden from bottom tab bar (accessible from Beranda & Profil) */}
+      <Tabs.Screen
+        name="stock-opname"
+        options={{
+          href: null,
+          title: 'Opname',
+          headerTitle: 'Proses Stock Opname',
+          headerLeft: () => (
+            <Pressable
+              onPress={() => {
+                if (router.canGoBack()) {
+                  router.back();
+                } else {
+                  router.replace('/(main)/beranda');
+                }
+              }}
+              style={({ pressed }) => [
+                styles.headerBackButton,
+                pressed && styles.headerBackButtonPressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Kembali"
+              hitSlop={8}
+            >
+              <Ionicons name="chevron-back" size={24} color={PaperTheme.textPrimary} />
+            </Pressable>
           ),
         }}
       />
@@ -231,5 +243,13 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '700',
     color: PaperTheme.accentColor,
+  },
+  headerBackButton: {
+    marginLeft: 10,
+    padding: 4,
+    borderRadius: 8,
+  },
+  headerBackButtonPressed: {
+    opacity: 0.6,
   },
 });

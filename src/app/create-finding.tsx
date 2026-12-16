@@ -27,6 +27,7 @@ import {
   BommsDepartment,
   BuildingItem,
   createWorkOrderV1,
+  isOfflineNetworkError,
   ISSUE_CATEGORIES,
   IssueCategory,
   listBuildings,
@@ -37,6 +38,19 @@ import {
   WorkOrderPriority,
 } from '@/services/bommsV1Service';
 import type { LocalPhotoFile } from '@/services/logBookService';
+import { useOfflineSync } from '@/services/offline/offlineContext';
+import {
+  cacheAssets,
+  cacheBuildings,
+  cacheLocations,
+  getActiveOfflineUserId,
+  getCachedAssets,
+  getCachedBuildings,
+  getCachedLocations,
+} from '@/services/offline/offlineMasterCache';
+import { generateOfflineId, persistOfflinePhoto } from '@/services/offline/offlinePhotoStore';
+import { saveOfflineFinding, saveOfflinePhoto } from '@/services/offline/offlineStorage';
+import type { OfflineFindingRecord } from '@/services/offline/offlineTypes';
 
 type TargetMode = 'location' | 'asset';
 
@@ -67,7 +81,9 @@ export default function CreateFindingScreen() {
   }>();
 
   const { can } = usePermissions();
+  const { activeUserId, isOnline, refreshQueueSummary } = useOfflineSync();
   const canCreateFinding = can(PERMISSIONS.FINDING_CREATE);
+  const [usingCachedMaster, setUsingCachedMaster] = useState(false);
 
   const initialMode: TargetMode =
     params.mode === 'asset' || (params.assetId && !params.locationId) ? 'asset' : 'location';
@@ -128,24 +144,42 @@ export default function CreateFindingScreen() {
   useEffect(() => {
     let active = true;
     setIsLoadingBuildings(true);
-    listBuildings()
-      .then((list) => {
+    (async () => {
+      const owner = activeUserId || (await getActiveOfflineUserId());
+      const loadCached = async () => {
+        const cached = owner ? await getCachedBuildings(owner) : [];
+        if (!active) return;
+        setBuildings(cached);
+        setUsingCachedMaster(true);
+        if (!selectedBuildingId && cached.length === 1) {
+          setSelectedBuildingId(cached[0].buildingId);
+        }
+      };
+
+      if (!isOnline) {
+        await loadCached();
+        return;
+      }
+
+      try {
+        const list = await listBuildings();
         if (!active) return;
         setBuildings(list);
+        setUsingCachedMaster(false);
+        if (owner) cacheBuildings(owner, list).catch(() => {});
         if (!selectedBuildingId && list.length === 1) {
           setSelectedBuildingId(list[0].buildingId);
         }
-      })
-      .catch(() => {
-        if (active) setBuildings([]);
-      })
-      .finally(() => {
-        if (active) setIsLoadingBuildings(false);
-      });
+      } catch {
+        await loadCached();
+      }
+    })().finally(() => {
+      if (active) setIsLoadingBuildings(false);
+    });
     return () => {
       active = false;
     };
-  }, [selectedBuildingId]);
+  }, [selectedBuildingId, activeUserId, isOnline]);
 
   useEffect(() => {
     if (!selectedBuildingId) {
@@ -154,58 +188,101 @@ export default function CreateFindingScreen() {
     }
     let active = true;
     setIsLoadingLocations(true);
-    listLocations(selectedBuildingId)
-      .then((list) => {
+    (async () => {
+      const owner = activeUserId || (await getActiveOfflineUserId());
+      const loadCached = async () => {
+        const cached = owner ? await getCachedLocations(owner, selectedBuildingId) : [];
         if (!active) return;
-        setLocations(list.filter((l) => l.isActive === 'Y'));
-      })
-      .catch(() => {
-        if (active) setLocations([]);
-      })
-      .finally(() => {
-        if (active) setIsLoadingLocations(false);
-      });
+        setLocations(cached.filter((l) => l.isActive === 'Y'));
+        setUsingCachedMaster(true);
+      };
+
+      if (!isOnline) {
+        await loadCached();
+        return;
+      }
+
+      try {
+        const list = await listLocations(selectedBuildingId);
+        if (!active) return;
+        const activeList = list.filter((l) => l.isActive === 'Y');
+        setLocations(activeList);
+        if (owner) cacheLocations(owner, list, selectedBuildingId).catch(() => {});
+      } catch {
+        await loadCached();
+      }
+    })().finally(() => {
+      if (active) setIsLoadingLocations(false);
+    });
     return () => {
       active = false;
     };
-  }, [selectedBuildingId]);
+  }, [selectedBuildingId, activeUserId, isOnline]);
 
-  const fetchAssets = useCallback(async (query: string) => {
-    setIsLoadingAssets(true);
-    try {
-      const token = await SecureStore.getItemAsync('user_token');
-      if (!token) return;
-      const formData = new FormData();
-      formData.append('page', '1');
-      formData.append('limit', '30');
-      formData.append('search', query.trim());
+  const fetchAssets = useCallback(
+    async (query: string) => {
+      setIsLoadingAssets(true);
+      const owner = activeUserId || (await getActiveOfflineUserId());
+      const loadCached = async () => {
+        const cached = owner ? await getCachedAssets(owner) : [];
+        const q = query.trim().toLowerCase();
+        const filtered = q
+          ? cached.filter(
+              (a) =>
+                a.assetId.toLowerCase().includes(q) ||
+                a.descs.toLowerCase().includes(q) ||
+                a.location.toLowerCase().includes(q),
+            )
+          : cached;
+        setAssetOptions(filtered);
+      };
 
-      const res = await fetch(`${API_BASE_URL}/assetinfo`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
-      });
-      const data = await res.json().catch(() => []);
-      if (res.ok && Array.isArray(data)) {
-        setAssetOptions(
-          data
+      try {
+        if (!isOnline) {
+          await loadCached();
+          return;
+        }
+
+        const token = await SecureStore.getItemAsync('user_token');
+        if (!token) {
+          await loadCached();
+          return;
+        }
+        const formData = new FormData();
+        formData.append('page', '1');
+        formData.append('limit', '30');
+        formData.append('search', query.trim());
+
+        const res = await fetch(`${API_BASE_URL}/assetinfo`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData,
+        });
+        const data = await res.json().catch(() => []);
+        if (res.ok && Array.isArray(data)) {
+          const mapped = data
             .filter((item: any) => item?.assetId)
             .map((item: any) => ({
               assetId: String(item.assetId),
               descs: String(item.descs || item.assetId),
               category: String(item.category || ''),
               location: String(item.location || ''),
-            })),
-        );
-      } else {
-        setAssetOptions([]);
+            }));
+          setAssetOptions(mapped);
+          if (owner && !query.trim() && mapped.length > 0) {
+            cacheAssets(owner, mapped).catch(() => {});
+          }
+        } else {
+          await loadCached();
+        }
+      } catch {
+        await loadCached();
+      } finally {
+        setIsLoadingAssets(false);
       }
-    } catch {
-      setAssetOptions([]);
-    } finally {
-      setIsLoadingAssets(false);
-    }
-  }, []);
+    },
+    [activeUserId, isOnline],
+  );
 
   useEffect(() => {
     if (showAssetModal) {
@@ -260,7 +337,88 @@ export default function CreateFindingScreen() {
     }
 
     setIsSubmitting(true);
+    const clientRequestId = generateOfflineId('fnd');
+
+    const queueFindingOffline = async (existingServer?: {
+      rowId: number;
+      noTransaksi: string;
+    }) => {
+      const owner = activeUserId || (await getActiveOfflineUserId());
+      if (!owner) {
+        throw new Error('Akun aktif tidak ditemukan untuk menyimpan antrean offline.');
+      }
+
+      const nowIso = new Date().toISOString();
+      const localId = generateOfflineId('local-fnd');
+      const targetLabel =
+        targetMode === 'location'
+          ? selectedLocation?.fullPath || selectedLocation?.name || selectedBuilding?.name || '-'
+          : `${selectedAsset?.assetId || ''} — ${selectedAsset?.descs || ''}`.trim();
+
+      const record: OfflineFindingRecord = {
+        localId,
+        ownerUserId: owner,
+        serverRowId: existingServer?.rowId ?? null,
+        serverTicketNo: existingServer?.noTransaksi ?? null,
+        clientRequestId,
+        buildingId: selectedBuildingId,
+        buildingName: selectedBuilding?.name || `Gedung #${selectedBuildingId}`,
+        locationId: targetMode === 'location' ? (selectedLocation?.locationId ?? null) : null,
+        assetId: targetMode === 'asset' ? (selectedAsset?.assetId ?? null) : null,
+        targetLabel,
+        department,
+        issueCategory,
+        priority,
+        title: title.trim() || null,
+        description: cleanDesc,
+        state: 'QUEUED',
+        lastError: null,
+        httpStatus: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      await saveOfflineFinding(record);
+
+      for (const file of photos) {
+        const persisted = await persistOfflinePhoto(owner, file);
+        await saveOfflinePhoto({
+          clientPhotoId: persisted.clientPhotoId,
+          ownerUserId: owner,
+          parentType: 'FINDING',
+          parentLocalId: localId,
+          templateItemId: null,
+          runItemId: null,
+          phase: 'BEFORE',
+          localUri: persisted.localUri,
+          fileName: persisted.fileName,
+          mimeType: persisted.mimeType,
+          uploadedPhotoId: null,
+          state: 'PENDING',
+          lastError: null,
+          createdAt: nowIso,
+        });
+      }
+
+      await refreshQueueSummary();
+      Alert.alert(
+        existingServer ? 'Tiket Terbuat, Foto Masuk Antrean' : 'Temuan Disimpan di Antrean Offline',
+        existingServer
+          ? `Tiket ${existingServer.noTransaksi} berhasil dibuat, namun unggah ${photos.length} foto tertunda karena jaringan. Foto tersimpan aman di perangkat dan akan diunggah otomatis tanpa membuat tiket duplikat.`
+          : `Laporan temuan${photos.length > 0 ? ` beserta ${photos.length} foto` : ''} tersimpan aman di perangkat dan akan otomatis dikirim saat kembali online.`,
+        [
+          { text: 'Lihat Antrean', onPress: () => router.replace('/offline-queue') },
+          { text: 'OK', onPress: () => router.back() },
+        ],
+      );
+    };
+
     try {
+      if (!isOnline) {
+        await queueFindingOffline();
+        return;
+      }
+
       const created = await createWorkOrderV1({
         buildingId: selectedBuildingId,
         locationId: targetMode === 'location' ? selectedLocation?.locationId : undefined,
@@ -271,14 +429,23 @@ export default function CreateFindingScreen() {
         priority,
         title: title.trim() || undefined,
         description: cleanDesc,
+        clientRequestId,
       });
 
       let photoNotice = '';
       if (photos.length > 0 && created.rowId > 0) {
         try {
-          await uploadWorkOrderPhotosV1(created.rowId, 'BEFORE', photos);
+          const clientPhotoIds = photos.map(() => generateOfflineId('ph'));
+          await uploadWorkOrderPhotosV1(created.rowId, 'BEFORE', photos, clientPhotoIds);
           photoNotice = `\n${photos.length} foto bukti awal berhasil diunggah.`;
         } catch (photoErr: any) {
+          if (!isOnline || isOfflineNetworkError(photoErr)) {
+            await queueFindingOffline({
+              rowId: created.rowId,
+              noTransaksi: created.noTransaksi || `#${created.rowId}`,
+            });
+            return;
+          }
           photoNotice = `\nCatatan: Tiket terbuat, tetapi upload foto gagal (${photoErr?.message || 'error'}).`;
         }
       }
@@ -289,6 +456,18 @@ export default function CreateFindingScreen() {
         [{ text: 'OK', onPress: () => router.back() }],
       );
     } catch (err: any) {
+      if (!isOnline || isOfflineNetworkError(err)) {
+        try {
+          await queueFindingOffline();
+          return;
+        } catch (queueErr: any) {
+          Alert.alert(
+            'Gagal Menyimpan Antrean Offline',
+            queueErr?.message || 'Tidak dapat menyimpan temuan ke perangkat.',
+          );
+          return;
+        }
+      }
       Alert.alert(
         'Gagal Mengirim Temuan',
         err?.message || 'Tidak dapat membuat laporan temuan lapangan.',
@@ -349,6 +528,23 @@ export default function CreateFindingScreen() {
           contentContainerStyle={styles.bodyContent}
           keyboardShouldPersistTaps="handled"
         >
+          {!isOnline || usingCachedMaster ? (
+            <Pressable
+              style={({ pressed }) => [styles.offlineBanner, pressed && styles.pressed]}
+              onPress={() => router.push('/offline-queue')}
+            >
+              <Ionicons name="cloud-offline-outline" size={18} color={PaperTheme.warning} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.offlineBannerTitle}>
+                  Mode Offline • Data Master dari Cache Perangkat
+                </Text>
+                <Text style={styles.offlineBannerSub}>
+                  Temuan dan foto akan disimpan aman di perangkat lalu otomatis dikirim saat online.
+                </Text>
+              </View>
+            </Pressable>
+          ) : null}
+
           {/* Target Mode Toggle */}
           <View style={styles.card}>
             <Text style={styles.sectionLabel}>TARGET TEMUAN</Text>
@@ -581,8 +777,14 @@ export default function CreateFindingScreen() {
               <ActivityIndicator size="small" color={PaperTheme.onAccent} />
             ) : (
               <>
-                <Ionicons name="send-outline" size={18} color={PaperTheme.onAccent} />
-                <Text style={styles.submitBtnText}>Kirim Laporan Temuan</Text>
+                <Ionicons
+                  name={isOnline ? 'send-outline' : 'cloud-upload-outline'}
+                  size={18}
+                  color={PaperTheme.onAccent}
+                />
+                <Text style={styles.submitBtnText}>
+                  {isOnline ? 'Kirim Laporan Temuan' : 'Simpan ke Antrean Offline'}
+                </Text>
               </>
             )}
           </Pressable>
@@ -1060,5 +1262,27 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.78,
+  },
+  offlineBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: PaperTheme.warningLight,
+    borderWidth: 1,
+    borderColor: PaperTheme.warning,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  offlineBannerTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: PaperTheme.textPrimary,
+  },
+  offlineBannerSub: {
+    fontSize: 11,
+    color: PaperTheme.textSecondary,
+    marginTop: 2,
   },
 });

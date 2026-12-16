@@ -9,6 +9,7 @@ import {
   setupNotificationListeners,
 } from '../services/notificationService';
 import { PermissionsProvider } from '@/hooks/use-permissions';
+import { OfflineSyncProvider } from '@/services/offline/offlineContext';
 
 export default function RootLayout() {
   useEffect(() => {
@@ -27,6 +28,11 @@ export default function RootLayout() {
       if (screen === 'logbook') {
         router.push({ pathname: '/log-book', params: { filter: filter || 'urgent' } });
       }
+      if (screen === 'operational-alerts' && filter && /^\d+$/.test(filter)) {
+        SecureStore.getItemAsync('user_token').then((token) => {
+          if (token) router.push({ pathname: '/operational-alerts', params: { alertId: filter } });
+        }).catch(() => {});
+      }
     });
 
     return () => {
@@ -37,26 +43,30 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <PermissionsProvider>
-        <StatusBar style="dark" />
-        <Stack screenOptions={{ headerShown: false }}>
-          {/* Halaman Login berdiri sendiri tanpa header/tab bawah */}
-          <Stack.Screen name="index" /> 
-          
-          {/* Grup Menu Utama */}
-          <Stack.Screen name="(main)" />
+        <OfflineSyncProvider>
+          <StatusBar style="dark" />
+          <Stack screenOptions={{ headerShown: false }}>
+            {/* Halaman Login berdiri sendiri tanpa header/tab bawah */}
+            <Stack.Screen name="index" /> 
+            
+            {/* Grup Menu Utama */}
+            <Stack.Screen name="(main)" />
 
-          {/* Screen Detail, Log Book, Escalation Config & Report */}
-          <Stack.Screen name="asset-detail" />
-          <Stack.Screen name="log-book" />
-          <Stack.Screen name="escalation-config" />
-          <Stack.Screen name="report-kertas-kerja" />
+            {/* Screen Detail, Log Book, Escalation Config & Report */}
+            <Stack.Screen name="asset-detail" />
+            <Stack.Screen name="log-book" />
+            <Stack.Screen name="escalation-config" />
+            <Stack.Screen name="report-kertas-kerja" />
 
-          {/* Phase 1A BOMMS Screens */}
-          <Stack.Screen name="location-action" />
-          <Stack.Screen name="checklists" />
-          <Stack.Screen name="checklist-run" />
-          <Stack.Screen name="create-finding" />
-        </Stack>
+            {/* Phase 1A / 2B / 2C BOMMS Screens */}
+            <Stack.Screen name="location-action" />
+            <Stack.Screen name="checklists" />
+            <Stack.Screen name="checklist-run" />
+            <Stack.Screen name="create-finding" />
+            <Stack.Screen name="operational-alerts" />
+            <Stack.Screen name="offline-queue" />
+          </Stack>
+        </OfflineSyncProvider>
       </PermissionsProvider>
     </SafeAreaProvider>
   );

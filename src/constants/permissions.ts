@@ -45,6 +45,9 @@ export const PERMISSIONS = {
   COMPLAINT_TRIAGE: 'complaint.triage',
   COMPLAINT_CLOSE: 'complaint.close',
   SLA_MANAGE: 'sla.manage',
+
+  // Operational Reports (Phase 2C)
+  REPORT_VIEW: 'report.view',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];

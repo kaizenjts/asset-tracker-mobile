@@ -14,7 +14,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AssetQrScannerModal } from '@/components/asset-qr-scanner-modal';
 import { PERMISSIONS } from '@/constants/permissions';
@@ -25,11 +25,32 @@ import {
   ChecklistRunStatus,
   ChecklistRunSummary,
   ChecklistScheduleItem,
+  isOfflineNetworkError,
   listBuildings,
   listChecklistRuns,
   listChecklistSchedules,
+  listChecklistTemplates,
   startChecklistRun,
 } from '@/services/bommsV1Service';
+import { useOfflineSync } from '@/services/offline/offlineContext';
+import {
+  cacheBuildings,
+  cacheChecklistRuns,
+  cacheChecklistSchedules,
+  cacheChecklistTemplates,
+  getActiveOfflineUserId,
+  getCachedBuildings,
+  getCachedChecklistRuns,
+  getCachedChecklistSchedules,
+  getCachedChecklistTemplates,
+} from '@/services/offline/offlineMasterCache';
+import { generateOfflineId } from '@/services/offline/offlinePhotoStore';
+import {
+  listOfflineChecklists,
+  saveOfflineChecklist,
+} from '@/services/offline/offlineStorage';
+import { validateOfflineQrStart } from '@/services/offline/offlineSyncCore';
+import type { OfflineChecklistRecord, OfflineQueueState } from '@/services/offline/offlineTypes';
 
 type ActiveTab = 'runs' | 'schedules';
 type StatusFilter = 'ALL' | 'SCHEDULED' | 'IN_PROGRESS' | 'SUBMITTED' | 'VERIFIED' | 'OVERDUE';
@@ -68,6 +89,23 @@ const getRunStatusMeta = (status: ChecklistRunStatus) => {
   }
 };
 
+const getLocalStateMeta = (state: OfflineQueueState) => {
+  switch (state) {
+    case 'DRAFT':
+      return { bg: PaperTheme.inputBg, text: PaperTheme.textSecondary, label: 'DRAFT LOKAL' };
+    case 'QUEUED':
+      return { bg: PaperTheme.warningLight, text: PaperTheme.warning, label: 'MENUNGGU SYNC' };
+    case 'SYNCING':
+      return { bg: PaperTheme.accentLight, text: PaperTheme.accentColor, label: 'MENYINKRONKAN' };
+    case 'CONFLICT':
+      return { bg: PaperTheme.dangerLight, text: PaperTheme.danger, label: 'KONFLIK 409' };
+    case 'ERROR':
+      return { bg: PaperTheme.dangerLight, text: PaperTheme.danger, label: 'GAGAL SYNC' };
+    default:
+      return { bg: PaperTheme.successLight, text: PaperTheme.success, label: 'TERKIRIM' };
+  }
+};
+
 const formatDueTime = (raw: string): string => {
   if (!raw) return '-';
   const date = new Date(raw);
@@ -81,17 +119,25 @@ const formatDueTime = (raw: string): string => {
 
 export default function ChecklistsScreen() {
   const insets = useSafeAreaInsets();
+  const { scheduleId, buildingId, date } = useLocalSearchParams<{
+    scheduleId?: string; buildingId?: string; date?: string;
+  }>();
+  const linkedScheduleId = Number(scheduleId) || undefined;
+  const linkedDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
   const { can } = usePermissions();
+  const { activeUserId, isOnline, queueSummary, refreshQueueSummary } = useOfflineSync();
   const canViewChecklist = can(PERMISSIONS.CHECKLIST_VIEW);
   const canExecuteChecklist = can(PERMISSIONS.CHECKLIST_EXECUTE);
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('runs');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(linkedScheduleId ? 'schedules' : 'runs');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [buildings, setBuildings] = useState<BuildingItem[]>([]);
-  const [selectedBuildingId, setSelectedBuildingId] = useState<number | undefined>(undefined);
+  const [selectedBuildingId, setSelectedBuildingId] = useState<number | undefined>(Number(buildingId) || undefined);
 
   const [runs, setRuns] = useState<ChecklistRunSummary[]>([]);
   const [schedules, setSchedules] = useState<ChecklistScheduleItem[]>([]);
+  const [localChecklists, setLocalChecklists] = useState<OfflineChecklistRecord[]>([]);
+  const [isUsingCache, setIsUsingCache] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -104,6 +150,7 @@ export default function ChecklistsScreen() {
   const [isQrScannerVisible, setIsQrScannerVisible] = useState(false);
 
   const todayIso = useMemo(() => getTodayIsoLocal(), []);
+  const scheduledDate = linkedDate ?? todayIso;
 
   const loadData = useCallback(
     async (refresh = false, buildingIdOverride?: number) => {
@@ -116,32 +163,109 @@ export default function ChecklistsScreen() {
       else setIsLoading(true);
       setErrorMessage(null);
 
-      try {
-        const buildingList = await listBuildings().catch(() => []);
-        setBuildings(buildingList);
+      const activeBuildingId =
+        buildingIdOverride !== undefined ? buildingIdOverride : selectedBuildingId;
+      const owner = activeUserId || (await getActiveOfflineUserId());
 
-        const activeBuildingId =
-          buildingIdOverride !== undefined ? buildingIdOverride : selectedBuildingId;
+      const loadLocalQueue = async () => {
+        if (!owner) {
+          setLocalChecklists([]);
+          return;
+        }
+        const allLocal = await listOfflineChecklists(owner);
+        const filteredLocal = allLocal.filter((item) => {
+          if (item.state === 'SYNCED') return false;
+          if (activeBuildingId !== undefined && item.buildingId !== activeBuildingId) return false;
+          if (linkedDate && item.scheduledDate !== linkedDate) return false;
+          return true;
+        });
+        setLocalChecklists(filteredLocal);
+      };
+
+      const loadFromCache = async () => {
+        if (!owner) {
+          setBuildings([]);
+          setRuns([]);
+          setSchedules([]);
+          setIsUsingCache(true);
+          return;
+        }
+        const [cachedBuildings, cachedRuns, cachedSchedules] = await Promise.all([
+          getCachedBuildings(owner),
+          getCachedChecklistRuns(owner, activeBuildingId),
+          getCachedChecklistSchedules(owner, activeBuildingId),
+        ]);
+        setBuildings(cachedBuildings);
+        setRuns(cachedRuns);
+        setSchedules(
+          cachedSchedules.filter(
+            (s) =>
+              s.isActive === 'Y' &&
+              (linkedScheduleId === undefined || s.scheduleId === linkedScheduleId),
+          ),
+        );
+        setIsUsingCache(true);
+      };
+
+      try {
+        await loadLocalQueue();
+
+        if (!isOnline) {
+          await loadFromCache();
+          return;
+        }
+
+        const buildingList = await listBuildings().catch(() => [] as BuildingItem[]);
+        if (buildingList.length > 0) {
+          setBuildings(buildingList);
+          if (owner) cacheBuildings(owner, buildingList).catch(() => {});
+        } else if (owner) {
+          const cachedB = await getCachedBuildings(owner);
+          setBuildings(cachedB);
+        }
 
         const [runsData, schedulesData] = await Promise.all([
           listChecklistRuns({
             buildingId: activeBuildingId,
-            dateFrom: todayIso,
-            dateTo: todayIso,
+            dateFrom: scheduledDate,
+            dateTo: scheduledDate,
           }),
           listChecklistSchedules(activeBuildingId),
         ]);
 
         setRuns(runsData);
-        setSchedules(schedulesData.filter((s) => s.isActive === 'Y'));
+        setSchedules(
+          schedulesData.filter(
+            (s) =>
+              s.isActive === 'Y' &&
+              (linkedScheduleId === undefined || s.scheduleId === linkedScheduleId),
+          ),
+        );
+        setIsUsingCache(false);
+
+        if (owner) {
+          if (activeBuildingId === undefined) {
+            cacheChecklistRuns(owner, runsData).catch(() => {});
+            cacheChecklistSchedules(owner, schedulesData).catch(() => {});
+          }
+          listChecklistTemplates()
+            .then((tpls) => {
+              if (tpls.length > 0) cacheChecklistTemplates(owner, tpls).catch(() => {});
+            })
+            .catch(() => {});
+        }
       } catch (err: any) {
-        setErrorMessage(err?.message || 'Gagal memuat data checklist operasional.');
+        if (!isOnline || isOfflineNetworkError(err)) {
+          await loadFromCache();
+        } else {
+          setErrorMessage(err?.message || 'Gagal memuat data checklist operasional.');
+        }
       } finally {
         setIsLoading(false);
         setIsRefreshing(false);
       }
     },
-    [canViewChecklist, selectedBuildingId, todayIso],
+    [canViewChecklist, selectedBuildingId, scheduledDate, linkedScheduleId, linkedDate, activeUserId, isOnline],
   );
 
   useFocusEffect(
@@ -160,20 +284,137 @@ export default function ChecklistsScreen() {
     loadData(true, bId);
   };
 
+  const startOfflineRun = async (
+    schedule: ChecklistScheduleItem,
+    extra: { scannedQr?: string; qrOverrideReason?: string },
+    clientRequestId: string,
+  ) => {
+    const owner = activeUserId || (await getActiveOfflineUserId());
+    if (!owner) {
+      Alert.alert('Sesi Tidak Aktif', 'Silakan masuk kembali sebelum memulai checklist offline.');
+      return;
+    }
+
+    const cachedTemplates = await getCachedChecklistTemplates(owner);
+    const template = cachedTemplates.find((t) => t.templateId === schedule.templateId);
+    if (!template || template.items.length === 0) {
+      Alert.alert(
+        'Template Belum Tersimpan',
+        'Template checklist untuk jadwal ini belum tersedia di cache perangkat. Buka halaman Checklist saat perangkat online minimal sekali agar template tersimpan.',
+      );
+      return;
+    }
+
+    const qrCheck = validateOfflineQrStart({
+      requireQrScan: schedule.requireQrScan,
+      expectedQr: schedule.locationQrCode || schedule.assetId || null,
+      scannedQr: extra.scannedQr,
+      qrOverrideReason: extra.qrOverrideReason,
+    });
+    if (!qrCheck.ok) {
+      Alert.alert('Verifikasi QR Gagal', qrCheck.message);
+      return;
+    }
+
+    const existingLocals = await listOfflineChecklists(owner);
+    const existingSame = existingLocals.find(
+      (item) =>
+        item.state !== 'SYNCED' &&
+        item.scheduleId === schedule.scheduleId &&
+        item.scheduledDate === scheduledDate,
+    );
+
+    if (existingSame) {
+      setQrModalSchedule(null);
+      setShowOverrideInput(false);
+      setOverrideReason('');
+      router.push({
+        pathname: '/checklist-run',
+        params: { localId: existingSame.localId },
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const localId = generateOfflineId('local-chk');
+    const dueAtIso = `${scheduledDate}T${schedule.dueTime || '17:00'}:00`;
+
+    const record: OfflineChecklistRecord = {
+      localId,
+      ownerUserId: owner,
+      serverRunId: null,
+      serverRunCode: null,
+      clientRequestId,
+      clientSubmitId: generateOfflineId('sub'),
+      scheduleId: schedule.scheduleId,
+      templateId: schedule.templateId,
+      templateName: schedule.templateName,
+      department: schedule.department,
+      buildingId: schedule.buildingId,
+      buildingName: schedule.buildingName,
+      locationId: schedule.locationId,
+      locationFullPath: schedule.locationFullPath || '',
+      assetId: schedule.assetId,
+      assetName: schedule.assetName || '',
+      scheduledDate,
+      dueAt: dueAtIso,
+      requireQrScan: schedule.requireQrScan,
+      autoVerifyOnPass: template.autoVerifyOnPass,
+      autoCreateFinding: template.autoCreateFinding,
+      scannedQr: extra.scannedQr?.trim() || null,
+      qrVerified: qrCheck.qrVerified,
+      qrOverrideReason: qrCheck.qrOverrideReason,
+      templateSnapshot: template,
+      baseRunSnapshot: null,
+      items: template.items.map((item) => ({
+        templateItemId: item.itemId,
+        runItemId: null,
+        result: null,
+        numericValue: null,
+        textValue: null,
+        remark: null,
+      })),
+      spawnedFindings: [],
+      state: 'DRAFT',
+      lastError: null,
+      httpStatus: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    await saveOfflineChecklist(record);
+    await refreshQueueSummary();
+    setQrModalSchedule(null);
+    setShowOverrideInput(false);
+    setOverrideReason('');
+    router.push({
+      pathname: '/checklist-run',
+      params: { localId },
+    });
+  };
+
   const executeStartRun = async (
     schedule: ChecklistScheduleItem,
     extra: { scannedQr?: string; qrOverrideReason?: string },
   ) => {
     setStartingScheduleId(schedule.scheduleId);
+    const clientRequestId = generateOfflineId('chk');
     try {
+      if (!isOnline) {
+        await startOfflineRun(schedule, extra, clientRequestId);
+        return;
+      }
+
       const created = await startChecklistRun({
         scheduleId: schedule.scheduleId,
         templateId: schedule.templateId,
         buildingId: schedule.buildingId,
         locationId: schedule.locationId ?? undefined,
         assetId: schedule.assetId ?? undefined,
+        scheduledDate: linkedDate,
         scannedQr: extra.scannedQr,
         qrOverrideReason: extra.qrOverrideReason,
+        clientRequestId,
       });
       setQrModalSchedule(null);
       setShowOverrideInput(false);
@@ -183,6 +424,10 @@ export default function ChecklistsScreen() {
         params: { runId: String(created.runId) },
       });
     } catch (err: any) {
+      if (!isOnline || isOfflineNetworkError(err)) {
+        await startOfflineRun(schedule, extra, clientRequestId);
+        return;
+      }
       Alert.alert(
         'Gagal Memulai Checklist',
         err?.message || 'Tidak dapat memulai checklist saat ini.',
@@ -261,7 +506,7 @@ export default function ChecklistsScreen() {
         </Pressable>
         <View style={styles.topBarTitleWrap}>
           <Text style={styles.topBarTitle}>Checklist Operasional</Text>
-          <Text style={styles.topBarSubtitle}>Hari ini • {todayIso}</Text>
+          <Text style={styles.topBarSubtitle}>{linkedDate ? `Tanggal jadwal • ${linkedDate}` : `Hari ini • ${todayIso}`}</Text>
         </View>
         <Pressable
           onPress={() => loadData(true)}
@@ -328,7 +573,7 @@ export default function ChecklistsScreen() {
               color={activeTab === 'runs' ? PaperTheme.onAccent : PaperTheme.textSecondary}
             />
             <Text style={[styles.segmentText, activeTab === 'runs' && styles.segmentTextActive]}>
-              Run Hari Ini ({runs.length})
+              Run Hari Ini ({runs.length + localChecklists.length})
             </Text>
           </Pressable>
           <Pressable
@@ -388,6 +633,36 @@ export default function ChecklistsScreen() {
           />
         }
       >
+        {!isOnline || isUsingCache || localChecklists.length > 0 || queueSummary.pendingTotal > 0 ? (
+          <Pressable
+            style={({ pressed }) => [
+              styles.offlineBanner,
+              !isOnline && styles.offlineBannerWarning,
+              pressed && styles.pressed,
+            ]}
+            onPress={() => router.push('/offline-queue')}
+          >
+            <Ionicons
+              name={!isOnline ? 'cloud-offline-outline' : 'cloud-upload-outline'}
+              size={18}
+              color={!isOnline ? PaperTheme.warning : PaperTheme.accentColor}
+            />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.offlineBannerTitle}>
+                {!isOnline
+                  ? 'Mode Offline • Menggunakan Cache Perangkat'
+                  : isUsingCache
+                    ? 'Menampilkan Data Cache Lokal'
+                    : `${localChecklists.length} Checklist Lokal di Perangkat`}
+              </Text>
+              <Text style={styles.offlineBannerSub}>
+                Anda tetap dapat memulai & mengisi checklist. Ketuk untuk lihat antrean sinkronisasi.
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={PaperTheme.textMuted} />
+          </Pressable>
+        ) : null}
+
         {errorMessage ? (
           <View style={styles.errorBanner}>
             <Ionicons name="alert-circle-outline" size={18} color={PaperTheme.danger} />
@@ -404,7 +679,7 @@ export default function ChecklistsScreen() {
             <Text style={styles.loadingText}>Memuat checklist operasional...</Text>
           </View>
         ) : activeTab === 'runs' ? (
-          filteredRuns.length === 0 ? (
+          filteredRuns.length === 0 && localChecklists.length === 0 ? (
             <View style={styles.emptyCard}>
               <View style={styles.emptyIconBox}>
                 <Ionicons name="clipboard-outline" size={26} color={PaperTheme.textMuted} />
@@ -425,86 +700,179 @@ export default function ChecklistsScreen() {
               ) : null}
             </View>
           ) : (
-            filteredRuns.map((run) => {
-              const statusMeta = getRunStatusMeta(run.status);
-              const targetLabel =
-                run.locationFullPath || run.assetName || run.assetId || run.buildingName || '-';
-              return (
-                <Pressable
-                  key={run.runId}
-                  style={({ pressed }) => [styles.card, pressed && styles.pressed]}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/checklist-run',
-                      params: { runId: String(run.runId) },
-                    })
-                  }
-                >
-                  <View style={styles.cardHeader}>
-                    <Text style={styles.runCode}>{run.runCode}</Text>
-                    <View style={[styles.badge, { backgroundColor: statusMeta.bg }]}>
-                      <Text style={[styles.badgeText, { color: statusMeta.text }]}>
-                        {statusMeta.label}
+            <>
+              {localChecklists.map((local) => {
+                const stateMeta = getLocalStateMeta(local.state);
+                const targetLabel =
+                  local.locationFullPath || local.assetName || local.assetId || local.buildingName || '-';
+                const answeredCount = local.items.filter((it) => Boolean(it.result)).length;
+                return (
+                  <Pressable
+                    key={local.localId}
+                    style={({ pressed }) => [
+                      styles.card,
+                      styles.localCardBorder,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/checklist-run',
+                        params: { localId: local.localId },
+                      })
+                    }
+                  >
+                    <View style={styles.cardHeader}>
+                      <Text style={styles.runCode}>
+                        {local.serverRunCode || `OFFLINE-${local.localId.slice(-6).toUpperCase()}`}
+                      </Text>
+                      <View style={[styles.badge, { backgroundColor: stateMeta.bg }]}>
+                        <Text style={[styles.badgeText, { color: stateMeta.text }]}>
+                          {stateMeta.label}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.cardTitle}>{local.templateName}</Text>
+
+                    <View style={styles.metaRow}>
+                      <Ionicons name="location-outline" size={14} color={PaperTheme.textMuted} />
+                      <Text style={styles.metaText} numberOfLines={1}>
+                        {targetLabel}
                       </Text>
                     </View>
-                  </View>
 
-                  <Text style={styles.cardTitle}>{run.templateName}</Text>
+                    {local.lastError ? (
+                      <Text style={styles.localErrorHint} numberOfLines={2}>
+                        {local.lastError}
+                      </Text>
+                    ) : null}
 
-                  <View style={styles.metaRow}>
-                    <Ionicons name="location-outline" size={14} color={PaperTheme.textMuted} />
-                    <Text style={styles.metaText} numberOfLines={1}>
-                      {targetLabel}
-                    </Text>
-                  </View>
-
-                  <View style={styles.cardFooter}>
-                    <View style={styles.footerPills}>
-                      <View style={styles.neutralPill}>
-                        <Text style={styles.neutralPillText}>{run.department}</Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.neutralPill,
-                          run.qrVerified === 'Y' ? styles.qrOkPill : styles.qrOverridePill,
-                        ]}
-                      >
-                        <Ionicons
-                          name={
-                            run.qrVerified === 'Y'
-                              ? 'qr-code-outline'
-                              : 'shield-half-outline'
-                          }
-                          size={11}
-                          color={
-                            run.qrVerified === 'Y' ? PaperTheme.success : PaperTheme.warning
-                          }
-                        />
-                        <Text
+                    <View style={styles.cardFooter}>
+                      <View style={styles.footerPills}>
+                        <View style={styles.neutralPill}>
+                          <Text style={styles.neutralPillText}>{local.department}</Text>
+                        </View>
+                        <View
                           style={[
-                            styles.neutralPillText,
-                            {
-                              color:
-                                run.qrVerified === 'Y'
-                                  ? PaperTheme.success
-                                  : PaperTheme.warning,
-                            },
+                            styles.neutralPill,
+                            local.qrVerified === 'Y' ? styles.qrOkPill : styles.qrOverridePill,
                           ]}
                         >
-                          {run.qrVerified === 'Y' ? 'QR OK' : 'Override'}
+                          <Ionicons
+                            name={
+                              local.qrVerified === 'Y'
+                                ? 'qr-code-outline'
+                                : 'shield-half-outline'
+                            }
+                            size={11}
+                            color={
+                              local.qrVerified === 'Y' ? PaperTheme.success : PaperTheme.warning
+                            }
+                          />
+                          <Text
+                            style={[
+                              styles.neutralPillText,
+                              {
+                                color:
+                                  local.qrVerified === 'Y'
+                                    ? PaperTheme.success
+                                    : PaperTheme.warning,
+                              },
+                            ]}
+                          >
+                            {local.qrVerified === 'Y' ? 'QR OK' : 'Override'}
+                          </Text>
+                        </View>
+                        <Text style={styles.scoreText}>
+                          {answeredCount}/{local.items.length} terisi
                         </Text>
                       </View>
-                      {run.passCount > 0 || run.failCount > 0 ? (
-                        <Text style={styles.scoreText}>
-                          {run.passCount} Pass • {run.failCount} Fail
-                        </Text>
-                      ) : null}
+                      <Text style={styles.dueText}>Lokal</Text>
                     </View>
-                    <Text style={styles.dueText}>Batas {formatDueTime(run.dueAt)}</Text>
-                  </View>
-                </Pressable>
-              );
-            })
+                  </Pressable>
+                );
+              })}
+              {filteredRuns.map((run) => {
+                const statusMeta = getRunStatusMeta(run.status);
+                const targetLabel =
+                  run.locationFullPath || run.assetName || run.assetId || run.buildingName || '-';
+                return (
+                  <Pressable
+                    key={run.runId}
+                    style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/checklist-run',
+                        params: { runId: String(run.runId) },
+                      })
+                    }
+                  >
+                    <View style={styles.cardHeader}>
+                      <Text style={styles.runCode}>{run.runCode}</Text>
+                      <View style={[styles.badge, { backgroundColor: statusMeta.bg }]}>
+                        <Text style={[styles.badgeText, { color: statusMeta.text }]}>
+                          {statusMeta.label}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.cardTitle}>{run.templateName}</Text>
+
+                    <View style={styles.metaRow}>
+                      <Ionicons name="location-outline" size={14} color={PaperTheme.textMuted} />
+                      <Text style={styles.metaText} numberOfLines={1}>
+                        {targetLabel}
+                      </Text>
+                    </View>
+
+                    <View style={styles.cardFooter}>
+                      <View style={styles.footerPills}>
+                        <View style={styles.neutralPill}>
+                          <Text style={styles.neutralPillText}>{run.department}</Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.neutralPill,
+                            run.qrVerified === 'Y' ? styles.qrOkPill : styles.qrOverridePill,
+                          ]}
+                        >
+                          <Ionicons
+                            name={
+                              run.qrVerified === 'Y'
+                                ? 'qr-code-outline'
+                                : 'shield-half-outline'
+                            }
+                            size={11}
+                            color={
+                              run.qrVerified === 'Y' ? PaperTheme.success : PaperTheme.warning
+                            }
+                          />
+                          <Text
+                            style={[
+                              styles.neutralPillText,
+                              {
+                                color:
+                                  run.qrVerified === 'Y'
+                                    ? PaperTheme.success
+                                    : PaperTheme.warning,
+                              },
+                            ]}
+                          >
+                            {run.qrVerified === 'Y' ? 'QR OK' : 'Override'}
+                          </Text>
+                        </View>
+                        {run.passCount > 0 || run.failCount > 0 ? (
+                          <Text style={styles.scoreText}>
+                            {run.passCount} Pass • {run.failCount} Fail
+                          </Text>
+                        ) : null}
+                      </View>
+                      <Text style={styles.dueText}>Batas {formatDueTime(run.dueAt)}</Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </>
           )
         ) : schedules.length === 0 ? (
           <View style={styles.emptyCard}>
@@ -519,6 +887,10 @@ export default function ChecklistsScreen() {
         ) : (
           schedules.map((sched) => {
             const isStarting = startingScheduleId === sched.scheduleId;
+            const existingRun = linkedScheduleId ? runs.find((run) => run.scheduleId === sched.scheduleId) : undefined;
+            const existingLocalRun = localChecklists.find(
+              (local) => local.scheduleId === sched.scheduleId && local.scheduledDate === scheduledDate,
+            );
             const targetLabel =
               sched.locationFullPath || sched.assetName || sched.assetId || sched.buildingName;
             return (
@@ -558,7 +930,28 @@ export default function ChecklistsScreen() {
                   ) : null}
                 </View>
 
-                {canExecuteChecklist ? (
+                {existingLocalRun ? (
+                  <Pressable
+                    style={({ pressed }) => [styles.startBtn, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    onPress={() =>
+                      router.push({
+                        pathname: '/checklist-run',
+                        params: { localId: existingLocalRun.localId },
+                      })
+                    }
+                  >
+                    <Ionicons name="document-text-outline" size={17} color={PaperTheme.onAccent} />
+                    <Text style={styles.startBtnText}>Lanjutkan Draft Offline</Text>
+                  </Pressable>
+                ) : existingRun ? (
+                  <Pressable style={styles.startBtn} accessibilityRole="button"
+                    onPress={() => router.push({
+                      pathname: '/checklist-run', params: { runId: String(existingRun.runId) },
+                    })}>
+                    <Text style={styles.startBtnText}>Buka Checklist</Text>
+                  </Pressable>
+                ) : canExecuteChecklist ? (
                   <Pressable
                     style={({ pressed }) => [
                       styles.startBtn,
@@ -1187,5 +1580,40 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.78,
+  },
+  offlineBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: PaperTheme.accentLight,
+    borderWidth: 1,
+    borderColor: PaperTheme.accentBorder,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 10,
+  },
+  offlineBannerWarning: {
+    backgroundColor: PaperTheme.warningLight,
+    borderColor: PaperTheme.warning,
+  },
+  offlineBannerTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: PaperTheme.textPrimary,
+  },
+  offlineBannerSub: {
+    fontSize: 11,
+    color: PaperTheme.textSecondary,
+    marginTop: 1,
+  },
+  localCardBorder: {
+    borderColor: PaperTheme.accentBorder,
+    borderWidth: 1.2,
+  },
+  localErrorHint: {
+    fontSize: 12,
+    color: PaperTheme.danger,
+    marginTop: 6,
   },
 });

@@ -29,6 +29,7 @@ import { DEFAULT_ROLE_PERMISSIONS, normalizePermissions } from '../constants/per
 import { PaperTheme } from '../constants/theme';
 import { usePermissions } from '../hooks/use-permissions';
 import { registerForPushNotificationsAsync } from '../services/notificationService';
+import { useOfflineSync } from '../services/offline/offlineContext';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const PRESS_EASING = Easing.bezier(0.23, 1, 0.32, 1);
@@ -44,6 +45,7 @@ export default function LoginScreen() {
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
   const { setPermissionsImmediate } = usePermissions();
+  const { onUserLoggedIn } = useOfflineSync();
   const passwordInputRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   const [username, setUsername] = useState('');
@@ -151,6 +153,9 @@ export default function LoginScreen() {
         await SecureStore.setItemAsync('user_role', role);
         await SecureStore.setItemAsync('user_permissions', JSON.stringify(permissions));
         setPermissionsImmediate(permissions, role === 'ADMIN');
+
+        // Isolasi cache akun & mulai pemanasan cache master untuk mode offline
+        await onUserLoggedIn(trimmedUsername);
 
         // Daftarkan token FCM perangkat ke topic bm_maintenance
         registerForPushNotificationsAsync(trimmedUsername).catch((err) => {

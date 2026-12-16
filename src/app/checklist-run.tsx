@@ -26,11 +26,28 @@ import {
   ChecklistRunDetail,
   ChecklistRunItem,
   getChecklistRun,
+  isOfflineNetworkError,
   saveChecklistRunItems,
   SaveChecklistRunItemInput,
   submitChecklistRun,
   uploadChecklistRunPhotos,
 } from '@/services/bommsV1Service';
+import { useOfflineSync } from '@/services/offline/offlineContext';
+import {
+  cacheChecklistRunDetail,
+  getActiveOfflineUserId,
+  getCachedChecklistRunDetail,
+} from '@/services/offline/offlineMasterCache';
+import { generateOfflineId, persistOfflinePhoto } from '@/services/offline/offlinePhotoStore';
+import {
+  getOfflineChecklist,
+  getOfflineChecklistByServerRunId,
+  listOfflinePhotos,
+  saveOfflineChecklist,
+  saveOfflinePhoto,
+} from '@/services/offline/offlineStorage';
+import { buildOfflineChecklistDetail } from '@/services/offline/offlineSyncCore';
+import type { OfflineChecklistRecord, OfflinePhotoRecord } from '@/services/offline/offlineTypes';
 import { capturePhotoFromCamera, pickPhotosFromGallery } from '@/utils/photoHelper';
 
 interface ItemDraft {
@@ -75,13 +92,21 @@ function formatRangeLabel(item: ChecklistRunItem): string {
 
 export default function ChecklistRunScreen() {
   const insets = useSafeAreaInsets();
-  const { runId: runIdParam } = useLocalSearchParams<{ runId?: string }>();
+  const { runId: runIdParam, localId: localIdParam } = useLocalSearchParams<{
+    runId?: string;
+    localId?: string;
+  }>();
   const runId = Number(runIdParam || 0);
+  const localId = localIdParam ? String(localIdParam) : '';
 
   const { can } = usePermissions();
+  const { activeUserId, isOnline, refreshQueueSummary, syncNow } = useOfflineSync();
   const canExecute = can(PERMISSIONS.CHECKLIST_EXECUTE);
 
   const [run, setRun] = useState<ChecklistRunDetail | null>(null);
+  const [localRecord, setLocalRecord] = useState<OfflineChecklistRecord | null>(null);
+  const [localPhotos, setLocalPhotos] = useState<OfflinePhotoRecord[]>([]);
+  const [isOfflineMode, setIsOfflineMode] = useState(false);
   const [drafts, setDrafts] = useState<Record<number, ItemDraft>>({});
   const [token, setToken] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
@@ -103,8 +128,12 @@ export default function ChecklistRunScreen() {
     setDrafts(next);
   };
 
+  const resolveOwner = useCallback(async (): Promise<string> => {
+    return activeUserId || (await getActiveOfflineUserId());
+  }, [activeUserId]);
+
   const loadRun = useCallback(async () => {
-    if (!runId) {
+    if (!runId && !localId) {
       setErrorMessage('ID Checklist Run tidak valid.');
       setIsLoading(false);
       return;
@@ -112,25 +141,117 @@ export default function ChecklistRunScreen() {
     setIsLoading(true);
     setErrorMessage(null);
     try {
-      const [storedToken, detail] = await Promise.all([
+      const [storedToken, owner] = await Promise.all([
         SecureStore.getItemAsync('user_token'),
-        getChecklistRun(runId),
+        resolveOwner(),
       ]);
       setToken(storedToken || '');
-      setRun(detail);
-      hydrateDrafts(detail);
+
+      if (localId) {
+        const rec = owner ? await getOfflineChecklist(owner, localId) : null;
+        if (!rec) {
+          setErrorMessage('Checklist lokal tidak ditemukan atau dimiliki akun lain.');
+          return;
+        }
+        const photos = await listOfflinePhotos(owner, 'CHECKLIST', rec.localId);
+        const detail = buildOfflineChecklistDetail(rec, photos);
+        setLocalRecord(rec);
+        setLocalPhotos(photos);
+        setRun(detail);
+        setIsOfflineMode(true);
+        hydrateDrafts(detail);
+        return;
+      }
+
+      const loadCachedServerRun = async () => {
+        if (!owner) {
+          setErrorMessage('Data checklist tidak tersedia secara offline.');
+          return;
+        }
+        const existingLocal = await getOfflineChecklistByServerRunId(owner, runId);
+        if (existingLocal) {
+          const photos = await listOfflinePhotos(owner, 'CHECKLIST', existingLocal.localId);
+          const detail = buildOfflineChecklistDetail(existingLocal, photos);
+          setLocalRecord(existingLocal);
+          setLocalPhotos(photos);
+          setRun(detail);
+          setIsOfflineMode(true);
+          hydrateDrafts(detail);
+          return;
+        }
+        const cachedDetail = await getCachedChecklistRunDetail(owner, runId);
+        if (cachedDetail) {
+          setLocalRecord(null);
+          setLocalPhotos([]);
+          setRun(cachedDetail);
+          setIsOfflineMode(true);
+          hydrateDrafts(cachedDetail);
+          return;
+        }
+        setErrorMessage(
+          'Perangkat sedang offline dan detail checklist ini belum pernah dibuka saat online.',
+        );
+      };
+
+      if (!isOnline) {
+        await loadCachedServerRun();
+        return;
+      }
+
+      try {
+        const detail = await getChecklistRun(runId);
+        if (owner) {
+          cacheChecklistRunDetail(owner, detail).catch(() => {});
+          const existingLocal = await getOfflineChecklistByServerRunId(owner, runId);
+          if (
+            existingLocal &&
+            existingLocal.state !== 'SYNCED' &&
+            EDITABLE_STATUSES.has(detail.status)
+          ) {
+            const photos = await listOfflinePhotos(owner, 'CHECKLIST', existingLocal.localId);
+            const mergedRecord: OfflineChecklistRecord = {
+              ...existingLocal,
+              baseRunSnapshot: detail,
+            };
+            const mergedDetail = buildOfflineChecklistDetail(mergedRecord, photos);
+            setLocalRecord(mergedRecord);
+            setLocalPhotos(photos);
+            setRun(mergedDetail);
+            setIsOfflineMode(true);
+            hydrateDrafts(mergedDetail);
+            return;
+          }
+        }
+        setLocalRecord(null);
+        setLocalPhotos([]);
+        setRun(detail);
+        setIsOfflineMode(false);
+        hydrateDrafts(detail);
+      } catch (err: any) {
+        if (!isOnline || isOfflineNetworkError(err)) {
+          await loadCachedServerRun();
+        } else {
+          setErrorMessage(err?.message || 'Gagal memuat detail checklist.');
+        }
+      }
     } catch (err: any) {
       setErrorMessage(err?.message || 'Gagal memuat detail checklist.');
     } finally {
       setIsLoading(false);
     }
-  }, [runId]);
+  }, [runId, localId, isOnline, resolveOwner]);
 
   useEffect(() => {
     loadRun();
   }, [loadRun]);
 
-  const isEditable = Boolean(run && canExecute && EDITABLE_STATUSES.has(run.status));
+  const isEditable = Boolean(
+    run &&
+      canExecute &&
+      EDITABLE_STATUSES.has(run.status) &&
+      localRecord?.state !== 'SYNCING' &&
+      localRecord?.state !== 'SYNCED',
+  );
 
   const photosByItemId = useMemo(() => {
     const map = new Map<number, ChecklistPhotoItem[]>();
@@ -217,9 +338,83 @@ export default function ChecklistRunScreen() {
     });
   };
 
-  const handleUploadPhoto = async (source: 'camera' | 'gallery', targetRunItemId?: number) => {
+  const ensureLocalRecord = async (
+    currentRun: ChecklistRunDetail,
+    itemsPayload: SaveChecklistRunItemInput[],
+    nextState?: OfflineChecklistRecord['state'],
+  ): Promise<OfflineChecklistRecord> => {
+    const owner = await resolveOwner();
+    if (!owner) {
+      throw new Error('Akun aktif tidak ditemukan untuk penyimpanan offline.');
+    }
+    const nowIso = new Date().toISOString();
+    const mappedItems = itemsPayload.map((p) => ({
+      templateItemId: p.templateItemId,
+      runItemId: p.runItemId && p.runItemId > 0 ? p.runItemId : null,
+      result: p.result ?? null,
+      numericValue: p.numericValue ?? null,
+      textValue: p.textValue ?? null,
+      remark: p.remark ?? null,
+    }));
+
+    const record: OfflineChecklistRecord = localRecord
+      ? {
+          ...localRecord,
+          items: mappedItems,
+          state: nextState ?? localRecord.state,
+          lastError: nextState === 'QUEUED' || nextState === 'DRAFT' ? null : localRecord.lastError,
+          httpStatus: nextState === 'QUEUED' || nextState === 'DRAFT' ? null : localRecord.httpStatus,
+          updatedAt: nowIso,
+        }
+      : {
+          localId: generateOfflineId('local-chk'),
+          ownerUserId: owner,
+          serverRunId: currentRun.runId > 0 ? currentRun.runId : null,
+          serverRunCode: currentRun.runId > 0 ? currentRun.runCode : null,
+          clientRequestId: generateOfflineId('chk'),
+          clientSubmitId: generateOfflineId('sub'),
+          scheduleId: currentRun.scheduleId,
+          templateId: currentRun.templateId,
+          templateName: currentRun.templateName,
+          department: currentRun.department,
+          buildingId: currentRun.buildingId,
+          buildingName: currentRun.buildingName,
+          locationId: currentRun.locationId,
+          locationFullPath: currentRun.locationFullPath || '',
+          assetId: currentRun.assetId,
+          assetName: currentRun.assetName || '',
+          scheduledDate: currentRun.scheduledDate,
+          dueAt: currentRun.dueAt,
+          requireQrScan: currentRun.requireQrScan,
+          autoVerifyOnPass: currentRun.autoVerifyOnPass,
+          autoCreateFinding: currentRun.autoCreateFinding,
+          scannedQr: null,
+          qrVerified: currentRun.qrVerified,
+          qrOverrideReason: currentRun.qrOverrideReason,
+          templateSnapshot: null,
+          baseRunSnapshot: currentRun.runId > 0 ? currentRun : null,
+          items: mappedItems,
+          spawnedFindings: [],
+          state: nextState ?? 'DRAFT',
+          lastError: null,
+          httpStatus: null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+
+    await saveOfflineChecklist(record);
+    setLocalRecord(record);
+    setIsOfflineMode(true);
+    return record;
+  };
+
+  const handleUploadPhoto = async (
+    source: 'camera' | 'gallery',
+    targetRunItemId?: number,
+    targetTemplateItemId?: number,
+  ) => {
     if (!run || !isEditable) return;
-    const key = targetRunItemId !== undefined ? `item-${targetRunItemId}` : 'run-general';
+    const key = targetTemplateItemId !== undefined ? `tpl-${targetTemplateItemId}` : 'run-general';
     try {
       setUploadingKey(key);
       const picked =
@@ -231,15 +426,69 @@ export default function ChecklistRunScreen() {
         return;
       }
 
-      const uploaded = await uploadChecklistRunPhotos(run.runId, picked, targetRunItemId);
-      setRun((prev) =>
-        prev
-          ? {
-              ...prev,
-              photos: [...prev.photos, ...uploaded],
-            }
-          : prev,
-      );
+      const persistPhotosLocally = async () => {
+        const owner = await resolveOwner();
+        if (!owner) {
+          throw new Error('Akun aktif tidak ditemukan untuk menyimpan foto lokal.');
+        }
+        const rec = await ensureLocalRecord(run, buildItemsPayload());
+        const nowIso = new Date().toISOString();
+        for (const file of picked) {
+          const saved = await persistOfflinePhoto(owner, file);
+          await saveOfflinePhoto({
+            clientPhotoId: saved.clientPhotoId,
+            ownerUserId: owner,
+            parentType: 'CHECKLIST',
+            parentLocalId: rec.localId,
+            templateItemId: targetTemplateItemId ?? null,
+            runItemId: targetRunItemId && targetRunItemId > 0 ? targetRunItemId : null,
+            phase: 'CHECKLIST',
+            localUri: saved.localUri,
+            fileName: saved.fileName,
+            mimeType: saved.mimeType,
+            uploadedPhotoId: null,
+            state: 'PENDING',
+            lastError: null,
+            createdAt: nowIso,
+          });
+        }
+        const updatedPhotos = await listOfflinePhotos(owner, 'CHECKLIST', rec.localId);
+        setLocalPhotos(updatedPhotos);
+        setRun(buildOfflineChecklistDetail(rec, updatedPhotos));
+        await refreshQueueSummary();
+      };
+
+      if (!isOnline || run.runId <= 0 || localRecord) {
+        await persistPhotosLocally();
+        return;
+      }
+
+      try {
+        const clientPhotoIds = picked.map(() => generateOfflineId('ph'));
+        const uploaded = await uploadChecklistRunPhotos(
+          run.runId,
+          picked,
+          targetRunItemId ?? null,
+          {
+            templateItemId: targetTemplateItemId ?? null,
+            clientPhotoIds,
+          },
+        );
+        setRun((prev) =>
+          prev
+            ? {
+                ...prev,
+                photos: [...prev.photos, ...uploaded],
+              }
+            : prev,
+        );
+      } catch (err: any) {
+        if (!isOnline || isOfflineNetworkError(err)) {
+          await persistPhotosLocally();
+          return;
+        }
+        throw err;
+      }
     } catch (err: any) {
       Alert.alert('Upload Foto Gagal', err?.message || 'Tidak dapat mengunggah foto bukti.');
     } finally {
@@ -250,11 +499,41 @@ export default function ChecklistRunScreen() {
   const handleSaveDraft = async () => {
     if (!run || !isEditable) return;
     setIsSaving(true);
+    const payload = buildItemsPayload();
     try {
-      const updated = await saveChecklistRunItems(run.runId, buildItemsPayload());
-      setRun(updated);
-      hydrateDrafts(updated);
-      Alert.alert('Draft Tersimpan', 'Jawaban checklist berhasil disimpan sebagai draft.');
+      if (!isOnline || run.runId <= 0 || localRecord || localPhotos.length > 0) {
+        const rec = await ensureLocalRecord(run, payload, 'DRAFT');
+        const owner = await resolveOwner();
+        const photos = owner ? await listOfflinePhotos(owner, 'CHECKLIST', rec.localId) : [];
+        setLocalPhotos(photos);
+        setRun(buildOfflineChecklistDetail(rec, photos));
+        await refreshQueueSummary();
+        Alert.alert(
+          'Draft Tersimpan di Perangkat',
+          'Jawaban dan foto checklist tersimpan aman secara lokal dan bertahan meskipun aplikasi ditutup.',
+        );
+        return;
+      }
+
+      try {
+        const updated = await saveChecklistRunItems(run.runId, payload);
+        setRun(updated);
+        hydrateDrafts(updated);
+        const owner = await resolveOwner();
+        if (owner) cacheChecklistRunDetail(owner, updated).catch(() => {});
+        Alert.alert('Draft Tersimpan', 'Jawaban checklist berhasil disimpan sebagai draft.');
+      } catch (err: any) {
+        if (!isOnline || isOfflineNetworkError(err)) {
+          await ensureLocalRecord(run, payload, 'DRAFT');
+          await refreshQueueSummary();
+          Alert.alert(
+            'Draft Tersimpan di Perangkat',
+            'Koneksi terputus. Draft checklist disimpan lokal dan dapat dilanjutkan kapan saja.',
+          );
+          return;
+        }
+        throw err;
+      }
     } catch (err: any) {
       Alert.alert('Gagal Menyimpan Draft', err?.message || 'Tidak dapat menyimpan draft.');
     } finally {
@@ -281,6 +560,13 @@ export default function ChecklistRunScreen() {
 
     for (const item of run.items) {
       const entry = payload.find((p) => p.templateItemId === item.templateItemId);
+      if (entry?.result === 'FAIL' && !(entry.remark && entry.remark.trim().length > 0)) {
+        Alert.alert(
+          'Catatan Temuan Wajib',
+          `Item "${item.label}" berstatus FAIL. Isi catatan kondisi abnormal sebelum submit.`,
+        );
+        return;
+      }
       const itemPhotos = photosByItemId.get(item.runItemId) ?? [];
       const mustHavePhoto =
         item.requirePhotoAlways === 'Y' ||
@@ -294,37 +580,110 @@ export default function ChecklistRunScreen() {
       }
     }
 
-    if (run.qrVerified === 'N' && run.requireQrScan === 'Y' && run.photos.length === 0) {
+    if (run.qrVerified === 'N' && run.requireQrScan === 'Y' && generalRunPhotos.length === 0) {
       Alert.alert(
         'Foto Override QR Wajib',
-        'Checklist dimulai dengan Override QR. Lampirkan minimal 1 foto bukti lokasi sebelum submit.',
+        'Checklist dimulai dengan Override QR. Lampirkan minimal 1 foto bukti lokasi pada bagian Override QR sebelum submit.',
       );
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const res = await submitChecklistRun(run.runId, payload);
-      await loadRun();
+      const queueLocallyAndMaybeSync = async () => {
+        const queuedRec = await ensureLocalRecord(run, payload, 'QUEUED');
+        await refreshQueueSummary();
 
-      const statusLine =
-        res.status === 'VERIFIED'
-          ? 'Status: VERIFIED (terverifikasi otomatis)'
-          : `Status: ${res.status} (menunggu verifikasi supervisor)`;
+        if (!isOnline) {
+          Alert.alert(
+            'Checklist Masuk Antrean Offline',
+            'Seluruh jawaban dan foto bukti tersimpan aman di perangkat dan akan otomatis dikirim saat kembali online.',
+            [
+              { text: 'Lihat Antrean', onPress: () => router.replace('/offline-queue') },
+              { text: 'Selesai', onPress: () => router.back() },
+            ],
+          );
+          return;
+        }
 
-      const findingsLine =
-        res.spawnedFindings.length > 0
-          ? `\n\nTemuan Lapangan otomatis dibuat (${res.spawnedFindings.length}):\n` +
-            res.spawnedFindings
-              .map((f) => `• ${f.noTransaksi || `#${f.rowId}`}${f.title ? ` — ${f.title}` : ''}`)
-              .join('\n')
-          : '';
+        await syncNow();
+        const owner = await resolveOwner();
+        const afterSync = owner ? await getOfflineChecklist(owner, queuedRec.localId) : null;
+        if (afterSync?.state === 'SYNCED') {
+          const findingsLine =
+            afterSync.spawnedFindings.length > 0
+              ? `\n\nTemuan Lapangan otomatis dibuat (${afterSync.spawnedFindings.length}):\n` +
+                afterSync.spawnedFindings
+                  .map(
+                    (f) => `• ${f.noTransaksi || `#${f.rowId}`}${f.title ? ` — ${f.title}` : ''}`,
+                  )
+                  .join('\n')
+              : '';
+          Alert.alert(
+            'Checklist Berhasil Disinkronkan',
+            `Run ${afterSync.serverRunCode || `#${afterSync.serverRunId}`} berhasil dikirim ke server.${findingsLine}`,
+            [{ text: 'OK', onPress: () => router.back() }],
+          );
+          return;
+        }
 
-      Alert.alert(
-        'Checklist Berhasil Disubmit',
-        `${statusLine}\nHasil: ${res.passCount} PASS • ${res.failCount} FAIL${findingsLine}`,
-        [{ text: 'OK' }],
-      );
+        if (afterSync?.state === 'CONFLICT' || afterSync?.state === 'ERROR') {
+          setLocalRecord(afterSync);
+          Alert.alert(
+            afterSync.state === 'CONFLICT' ? 'Konflik Sinkronisasi (409)' : 'Sinkronisasi Tertunda',
+            afterSync.lastError || 'Periksa antrean sinkronisasi untuk menindaklanjuti.',
+            [
+              { text: 'Buka Antrean', onPress: () => router.push('/offline-queue') },
+              { text: 'Tutup' },
+            ],
+          );
+          return;
+        }
+
+        Alert.alert(
+          'Checklist Masuk Antrean Offline',
+          'Koneksi sedang tidak stabil. Checklist tersimpan di antrean dan akan otomatis disinkronkan ulang.',
+          [
+            { text: 'Lihat Antrean', onPress: () => router.replace('/offline-queue') },
+            { text: 'OK', onPress: () => router.back() },
+          ],
+        );
+      };
+
+      if (!isOnline || run.runId <= 0 || localRecord || localPhotos.length > 0) {
+        await queueLocallyAndMaybeSync();
+        return;
+      }
+
+      try {
+        const res = await submitChecklistRun(run.runId, payload, generateOfflineId('sub'));
+        await loadRun();
+
+        const statusLine =
+          res.status === 'VERIFIED'
+            ? 'Status: VERIFIED (terverifikasi otomatis)'
+            : `Status: ${res.status} (menunggu verifikasi supervisor)`;
+
+        const findingsLine =
+          res.spawnedFindings.length > 0
+            ? `\n\nTemuan Lapangan otomatis dibuat (${res.spawnedFindings.length}):\n` +
+              res.spawnedFindings
+                .map((f) => `• ${f.noTransaksi || `#${f.rowId}`}${f.title ? ` — ${f.title}` : ''}`)
+                .join('\n')
+            : '';
+
+        Alert.alert(
+          'Checklist Berhasil Disubmit',
+          `${statusLine}\nHasil: ${res.passCount} PASS • ${res.failCount} FAIL${findingsLine}`,
+          [{ text: 'OK' }],
+        );
+      } catch (err: any) {
+        if (!isOnline || isOfflineNetworkError(err)) {
+          await queueLocallyAndMaybeSync();
+          return;
+        }
+        throw err;
+      }
     } catch (err: any) {
       Alert.alert('Gagal Submit Checklist', err?.message || 'Tidak dapat mengirim checklist.');
     } finally {
@@ -340,20 +699,28 @@ export default function ChecklistRunScreen() {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.photoRow}
       >
-        {photos.map((photo) => (
-          <View key={photo.id} style={styles.photoCard}>
-            <Image
-              source={{
-                uri: photo.contentUrl.startsWith('http')
-                  ? photo.contentUrl
-                  : `${API_BASE_URL}${photo.contentUrl}`,
-                headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-              }}
-              style={styles.photoThumb}
-              contentFit="cover"
-            />
-          </View>
-        ))}
+        {photos.map((photo) => {
+          const isLocalFile =
+            photo.contentUrl.startsWith('file://') || photo.contentUrl.startsWith('content://');
+          return (
+            <View key={photo.id} style={styles.photoCard}>
+              <Image
+                source={
+                  isLocalFile
+                    ? { uri: photo.contentUrl }
+                    : {
+                        uri: photo.contentUrl.startsWith('http')
+                          ? photo.contentUrl
+                          : `${API_BASE_URL}${photo.contentUrl}`,
+                        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+                      }
+                }
+                style={styles.photoThumb}
+                contentFit="cover"
+              />
+            </View>
+          );
+        })}
       </ScrollView>
     );
   };
@@ -407,6 +774,59 @@ export default function ChecklistRunScreen() {
             contentContainerStyle={styles.bodyContent}
             keyboardShouldPersistTaps="handled"
           >
+            {/* Offline / Local Queue Banner */}
+            {isOfflineMode || !isOnline || localRecord ? (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.offlineRunBanner,
+                  localRecord?.state === 'CONFLICT' || localRecord?.state === 'ERROR'
+                    ? styles.offlineRunBannerDanger
+                    : !isOnline
+                      ? styles.offlineRunBannerWarning
+                      : styles.offlineRunBannerInfo,
+                  pressed && styles.pressed,
+                ]}
+                onPress={() => router.push('/offline-queue')}
+              >
+                <Ionicons
+                  name={
+                    localRecord?.state === 'CONFLICT' || localRecord?.state === 'ERROR'
+                      ? 'alert-circle-outline'
+                      : !isOnline
+                        ? 'cloud-offline-outline'
+                        : 'cloud-upload-outline'
+                  }
+                  size={18}
+                  color={
+                    localRecord?.state === 'CONFLICT' || localRecord?.state === 'ERROR'
+                      ? PaperTheme.danger
+                      : !isOnline
+                        ? PaperTheme.warning
+                        : PaperTheme.accentColor
+                  }
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.offlineRunBannerTitle}>
+                    {localRecord?.state === 'CONFLICT'
+                      ? 'Konflik Sinkronisasi (409)'
+                      : localRecord?.state === 'ERROR'
+                        ? 'Sinkronisasi Gagal'
+                        : localRecord?.state === 'QUEUED'
+                          ? 'Dalam Antrean Sinkronisasi Offline'
+                          : !isOnline
+                            ? 'Mode Offline • Tersimpan di Perangkat'
+                            : 'Draft Lokal Perangkat'}
+                  </Text>
+                  <Text style={styles.offlineRunBannerSub}>
+                    {localRecord?.lastError
+                      ? localRecord.lastError
+                      : 'Foto dan jawaban tersimpan aman secara lokal sampai tersinkronisasi.'}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={PaperTheme.textMuted} />
+              </Pressable>
+            ) : null}
+
             {/* Header Summary Card */}
             <View style={styles.summaryCard}>
               <View style={styles.summaryTopRow}>
@@ -482,7 +902,7 @@ export default function ChecklistRunScreen() {
                   <View style={styles.photoActionRow}>
                     <Pressable
                       style={({ pressed }) => [styles.cameraMiniBtn, pressed && styles.pressed]}
-                      onPress={() => handleUploadPhoto('camera', undefined)}
+                      onPress={() => handleUploadPhoto('camera', undefined, undefined)}
                       disabled={uploadingKey === 'run-general'}
                     >
                       {uploadingKey === 'run-general' ? (
@@ -496,7 +916,7 @@ export default function ChecklistRunScreen() {
                     </Pressable>
                     <Pressable
                       style={({ pressed }) => [styles.galleryMiniBtn, pressed && styles.pressed]}
-                      onPress={() => handleUploadPhoto('gallery', undefined)}
+                      onPress={() => handleUploadPhoto('gallery', undefined, undefined)}
                       disabled={uploadingKey === 'run-general'}
                     >
                       <Ionicons name="images-outline" size={15} color={PaperTheme.accentColor} />
@@ -522,7 +942,7 @@ export default function ChecklistRunScreen() {
                 item.requirePhotoAlways === 'Y' ||
                 itemPhotos.length > 0 ||
                 draft.remark.trim().length > 0;
-              const isUploadingThis = uploadingKey === `item-${item.runItemId}`;
+              const isUploadingThis = uploadingKey === `tpl-${item.templateItemId}`;
 
               return (
                 <View
@@ -709,7 +1129,9 @@ export default function ChecklistRunScreen() {
                               isUploadingThis && styles.btnDisabled,
                               pressed && styles.pressed,
                             ]}
-                            onPress={() => handleUploadPhoto('camera', item.runItemId)}
+                            onPress={() =>
+                              handleUploadPhoto('camera', item.runItemId, item.templateItemId)
+                            }
                             disabled={isUploadingThis}
                           >
                             {isUploadingThis ? (
@@ -729,7 +1151,9 @@ export default function ChecklistRunScreen() {
                               isUploadingThis && styles.btnDisabled,
                               pressed && styles.pressed,
                             ]}
-                            onPress={() => handleUploadPhoto('gallery', item.runItemId)}
+                            onPress={() =>
+                              handleUploadPhoto('gallery', item.runItemId, item.templateItemId)
+                            }
                             disabled={isUploadingThis}
                           >
                             <Ionicons
@@ -784,7 +1208,9 @@ export default function ChecklistRunScreen() {
                 ) : (
                   <>
                     <Ionicons name="checkmark-done-outline" size={18} color="#FFFFFF" />
-                    <Text style={styles.submitBtnText}>Submit Checklist</Text>
+                    <Text style={styles.submitBtnText}>
+                      {isOnline ? 'Submit Checklist' : 'Antrekan Offline'}
+                    </Text>
                   </>
                 )}
               </Pressable>
@@ -1298,5 +1724,37 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.78,
+  },
+  offlineRunBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 10,
+  },
+  offlineRunBannerInfo: {
+    backgroundColor: PaperTheme.accentLight,
+    borderColor: PaperTheme.accentBorder,
+  },
+  offlineRunBannerWarning: {
+    backgroundColor: PaperTheme.warningLight,
+    borderColor: PaperTheme.warning,
+  },
+  offlineRunBannerDanger: {
+    backgroundColor: PaperTheme.dangerLight,
+    borderColor: PaperTheme.danger,
+  },
+  offlineRunBannerTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: PaperTheme.textPrimary,
+  },
+  offlineRunBannerSub: {
+    fontSize: 11,
+    color: PaperTheme.textSecondary,
+    marginTop: 2,
   },
 });
