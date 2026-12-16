@@ -166,6 +166,8 @@ export default function BerandaScreen() {
   const canViewOpname = can(PERMISSIONS.STOCK_OPNAME_VIEW);
   const canViewMaintenance = can(PERMISSIONS.MAINTENANCE_VIEW);
   const canManageEscalation = can(PERMISSIONS.MAINTENANCE_ESCALATION_MANAGE);
+  const canViewChecklist = can(PERMISSIONS.CHECKLIST_VIEW);
+  const canCreateFinding = can(PERMISSIONS.FINDING_CREATE);
 
   const [categories, setCategories] = useState<DashboardCategory[]>([]);
   const [trends, setTrends] = useState<DashboardTrend[]>([]);
@@ -948,6 +950,52 @@ export default function BerandaScreen() {
           </Text>
         </Pressable>
 
+        {canViewChecklist ? (
+          <Pressable
+            style={({ pressed }) => [
+              styles.quickActionItem,
+              pressed && styles.buttonPressed,
+            ]}
+            onPress={() => router.push('/checklists')}
+            accessibilityRole="button"
+            accessibilityLabel="Checklist Operasional"
+          >
+            <View style={[styles.quickActionTile, styles.quickActionTileSuccess]}>
+              <Ionicons
+                name="checkbox-outline"
+                size={23}
+                color={PaperTheme.success}
+              />
+            </View>
+            <Text style={styles.quickActionLabel} numberOfLines={2}>
+              Checklist
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {canCreateFinding ? (
+          <Pressable
+            style={({ pressed }) => [
+              styles.quickActionItem,
+              pressed && styles.buttonPressed,
+            ]}
+            onPress={() => router.push('/create-finding')}
+            accessibilityRole="button"
+            accessibilityLabel="Lapor Temuan Lapangan"
+          >
+            <View style={[styles.quickActionTile, styles.quickActionTileWarning]}>
+              <Ionicons
+                name="warning-outline"
+                size={23}
+                color={PaperTheme.warning}
+              />
+            </View>
+            <Text style={styles.quickActionLabel} numberOfLines={2}>
+              Lapor Temuan
+            </Text>
+          </Pressable>
+        ) : null}
+
         {canViewOpname ? (
           <Pressable
             style={({ pressed }) => [
@@ -1656,11 +1704,14 @@ const styles = StyleSheet.create({
   // 5. Quick Actions
   quickActionsGrid: {
     flexDirection: 'row',
-    gap: 10,
+    flexWrap: 'wrap',
+    rowGap: 14,
+    columnGap: 10,
     marginBottom: 24,
   },
   quickActionItem: {
-    flex: 1,
+    width: '30%',
+    flexGrow: 1,
     alignItems: 'center',
     gap: 8,
   },
@@ -1682,6 +1733,14 @@ const styles = StyleSheet.create({
   quickActionTilePrimary: {
     backgroundColor: PaperTheme.accentLight,
     borderColor: 'rgba(9, 105, 218, 0.28)',
+  },
+  quickActionTileSuccess: {
+    backgroundColor: PaperTheme.successLight,
+    borderColor: 'rgba(26, 127, 55, 0.25)',
+  },
+  quickActionTileWarning: {
+    backgroundColor: PaperTheme.warningLight,
+    borderColor: 'rgba(154, 103, 0, 0.28)',
   },
   quickActionLabel: {
     color: PaperTheme.textPrimary,

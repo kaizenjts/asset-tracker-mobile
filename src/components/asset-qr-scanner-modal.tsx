@@ -17,10 +17,14 @@ import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE_URL } from '@/constants/api';
 import { PaperTheme } from '@/constants/theme';
+import { BommsV1Error, resolveQrCodeV1 } from '@/services/bommsV1Service';
 
 interface AssetQrScannerModalProps {
   visible: boolean;
   onClose: () => void;
+  onCodeCaptured?: (code: string) => void;
+  title?: string;
+  helperText?: string;
 }
 
 interface ScanErrorState {
@@ -38,7 +42,13 @@ const SUPPORTED_BARCODE_TYPES = [
   'upc_e',
 ] as const;
 
-export function AssetQrScannerModal({ visible, onClose }: AssetQrScannerModalProps) {
+export function AssetQrScannerModal({
+  visible,
+  onClose,
+  onCodeCaptured,
+  title,
+  helperText,
+}: AssetQrScannerModalProps) {
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const [torchEnabled, setTorchEnabled] = useState(false);
@@ -89,6 +99,13 @@ export function AssetQrScannerModal({ visible, onClose }: AssetQrScannerModalPro
       isProcessingRef.current = true;
       setScannedCode(trimmedCode);
       setScanError(null);
+
+      if (onCodeCaptured) {
+        handleClose();
+        onCodeCaptured(trimmedCode);
+        return;
+      }
+
       setIsLookingUp(true);
 
       try {
@@ -99,6 +116,59 @@ export function AssetQrScannerModal({ visible, onClose }: AssetQrScannerModalPro
             { text: 'Masuk Kembali', onPress: () => router.replace('/') },
           ]);
           return;
+        }
+
+        // 1. Try unified Phase 1A QR resolver (Location OR Asset)
+        try {
+          const resolved = await resolveQrCodeV1(trimmedCode);
+          if (resolved.kind === 'LOCATION') {
+            const loc = resolved.location;
+            handleClose();
+            router.push({
+              pathname: '/location-action',
+              params: {
+                locationId: String(loc.locationId),
+                buildingId: String(loc.buildingId),
+                locationName: loc.name,
+                locationType: loc.locationType,
+                buildingName: loc.buildingName,
+                fullPath: loc.fullPath,
+                qrCode: loc.qrCode || trimmedCode,
+              },
+            });
+            return;
+          }
+
+          if (resolved.kind === 'ASSET' && resolved.asset.rowId) {
+            handleClose();
+            router.push({
+              pathname: '/asset-detail',
+              params: {
+                rowId: String(resolved.asset.rowId),
+                assetId: String(resolved.asset.assetId || trimmedCode),
+              },
+            });
+            return;
+          }
+        } catch (v1Error) {
+          if (v1Error instanceof BommsV1Error) {
+            if (v1Error.isUnauthorized) {
+              await SecureStore.deleteItemAsync('user_token');
+              handleClose();
+              Alert.alert(
+                'Sesi Telah Berakhir',
+                'Sesi login Anda telah habis masa berlakunya. Silakan login kembali.',
+                [{ text: 'Masuk Kembali', onPress: () => router.replace('/') }],
+              );
+              return;
+            }
+            if (v1Error.status === 403) {
+              setIsLookingUp(false);
+              setScanError({ code: trimmedCode, message: v1Error.message });
+              return;
+            }
+          }
+          // Fall back gracefully to legacy POST /assetdetail on 404 or older server
         }
 
         const formData = new FormData();
@@ -156,7 +226,7 @@ export function AssetQrScannerModal({ visible, onClose }: AssetQrScannerModalPro
         const apiMessage =
           Array.isArray(parsed) && parsed[0]?.message
             ? String(parsed[0].message)
-            : `Aset "${trimmedCode}" tidak ditemukan.`;
+            : `QR "${trimmedCode}" tidak ditemukan sebagai Aset maupun Lokasi.`;
 
         setIsLookingUp(false);
         setScanError({ code: trimmedCode, message: apiMessage });
@@ -168,7 +238,7 @@ export function AssetQrScannerModal({ visible, onClose }: AssetQrScannerModalPro
         });
       }
     },
-    [handleClose],
+    [handleClose, onCodeCaptured],
   );
 
   const handleRequestPermission = useCallback(async () => {
@@ -252,7 +322,7 @@ export function AssetQrScannerModal({ visible, onClose }: AssetQrScannerModalPro
           </Pressable>
 
           <View style={styles.titlePill}>
-            <Text style={styles.titleText}>Scan QR Aset</Text>
+            <Text style={styles.titleText}>{title || 'Scan QR Aset / Lokasi'}</Text>
           </View>
 
           {permission?.granted ? (
@@ -292,12 +362,12 @@ export function AssetQrScannerModal({ visible, onClose }: AssetQrScannerModalPro
               <View style={styles.statusPill}>
                 <ActivityIndicator size="small" color="#FFFFFF" />
                 <Text style={styles.statusPillText} numberOfLines={1}>
-                  Mencari aset {scannedCode}...
+                  Mencari {scannedCode}...
                 </Text>
               </View>
             ) : !scanError ? (
               <Text style={styles.helperCaption}>
-                Arahkan kamera ke stiker QR atau barcode aset
+                {helperText || 'Arahkan kamera ke stiker QR aset atau lokasi'}
               </Text>
             ) : null}
           </View>
@@ -312,7 +382,7 @@ export function AssetQrScannerModal({ visible, onClose }: AssetQrScannerModalPro
                   <Ionicons name="alert-circle" size={20} color="#FCA5A5" />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.errorTitle}>Aset Tidak Ditemukan</Text>
+                  <Text style={styles.errorTitle}>QR Tidak Ditemukan</Text>
                   <Text style={styles.errorMessage}>{scanError.message}</Text>
                 </View>
               </View>

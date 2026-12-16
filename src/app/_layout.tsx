@@ -50,6 +50,12 @@ export default function RootLayout() {
           <Stack.Screen name="log-book" />
           <Stack.Screen name="escalation-config" />
           <Stack.Screen name="report-kertas-kerja" />
+
+          {/* Phase 1A BOMMS Screens */}
+          <Stack.Screen name="location-action" />
+          <Stack.Screen name="checklists" />
+          <Stack.Screen name="checklist-run" />
+          <Stack.Screen name="create-finding" />
         </Stack>
       </PermissionsProvider>
     </SafeAreaProvider>

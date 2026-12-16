@@ -46,6 +46,20 @@ const PERMISSION_LABELS: Record<Permission, string> = {
   [PERMISSIONS.MAINTENANCE_SCHEDULE_MANAGE]: 'Kelola Jadwal PM',
   [PERMISSIONS.MAINTENANCE_ESCALATION_MANAGE]: 'Kelola Eskalasi',
   [PERMISSIONS.USER_PERMISSION_MANAGE]: 'Kelola Hak Akses User',
+  [PERMISSIONS.MASTER_LOCATION_MANAGE]: 'Kelola Master Gedung & Lokasi',
+  [PERMISSIONS.PROPERTY_SCOPE_ALL]: 'Akses Semua Gedung',
+  [PERMISSIONS.CHECKLIST_VIEW]: 'Lihat Checklist Operasional',
+  [PERMISSIONS.CHECKLIST_TEMPLATE_MANAGE]: 'Kelola Template Checklist',
+  [PERMISSIONS.CHECKLIST_EXECUTE]: 'Jalankan Checklist',
+  [PERMISSIONS.CHECKLIST_VERIFY]: 'Verifikasi Checklist',
+  [PERMISSIONS.FINDING_VIEW]: 'Lihat Temuan Lapangan',
+  [PERMISSIONS.FINDING_CREATE]: 'Lapor Temuan Lapangan',
+  [PERMISSIONS.FINDING_ASSIGN]: 'Tugaskan Temuan Lapangan',
+  [PERMISSIONS.COMPLAINT_VIEW]: 'Lihat Komplain Tenant',
+  [PERMISSIONS.COMPLAINT_CREATE]: 'Buat Komplain Tenant',
+  [PERMISSIONS.COMPLAINT_TRIAGE]: 'Triage Komplain Tenant',
+  [PERMISSIONS.COMPLAINT_CLOSE]: 'Tutup Komplain Tenant',
+  [PERMISSIONS.SLA_MANAGE]: 'Kelola Kebijakan SLA',
 };
 
 export default function ProfilScreen() {

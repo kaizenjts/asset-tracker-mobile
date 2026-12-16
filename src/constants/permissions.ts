@@ -23,6 +23,28 @@ export const PERMISSIONS = {
 
   // User Permission Management
   USER_PERMISSION_MANAGE: 'user_permission.manage',
+
+  // Property / Location Master & Data Scope
+  MASTER_LOCATION_MANAGE: 'master.location.manage',
+  PROPERTY_SCOPE_ALL: 'property.scope.all',
+
+  // Operational Checklist
+  CHECKLIST_VIEW: 'checklist.view',
+  CHECKLIST_TEMPLATE_MANAGE: 'checklist.template.manage',
+  CHECKLIST_EXECUTE: 'checklist.execute',
+  CHECKLIST_VERIFY: 'checklist.verify',
+
+  // Field Finding
+  FINDING_VIEW: 'finding.view',
+  FINDING_CREATE: 'finding.create',
+  FINDING_ASSIGN: 'finding.assign',
+
+  // Tenant Complaint & SLA (Phase 1B)
+  COMPLAINT_VIEW: 'complaint.view',
+  COMPLAINT_CREATE: 'complaint.create',
+  COMPLAINT_TRIAGE: 'complaint.triage',
+  COMPLAINT_CLOSE: 'complaint.close',
+  SLA_MANAGE: 'sla.manage',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -38,6 +60,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<'ADMIN' | 'USER', readonly Permiss
     PERMISSIONS.MAINTENANCE_CREATE,
     PERMISSIONS.MAINTENANCE_EXECUTE,
     PERMISSIONS.MAINTENANCE_HOLD,
+    PERMISSIONS.CHECKLIST_VIEW,
+    PERMISSIONS.CHECKLIST_EXECUTE,
+    PERMISSIONS.FINDING_VIEW,
+    PERMISSIONS.FINDING_CREATE,
   ],
 };
 

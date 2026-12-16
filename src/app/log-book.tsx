@@ -243,6 +243,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
   const canCloseMaintenance = can(PERMISSIONS.MAINTENANCE_CLOSE);
   const canReopenMaintenance = can(PERMISSIONS.MAINTENANCE_REOPEN);
   const canManageSchedule = can(PERMISSIONS.MAINTENANCE_SCHEDULE_MANAGE);
+  const canCreateFinding = can(PERMISSIONS.FINDING_CREATE);
 
   const [viewMode, setViewMode] = useState<ViewMode>(
     initialView === 'calendar' ? 'calendar' : 'list',
@@ -1653,6 +1654,20 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
               <Text style={styles.actionBtnText}>+ Lapor Kerusakan</Text>
             </TouchableOpacity>
           ) : null}
+        </View>
+      )}
+
+      {/* Global Mode Field Finding Action Button */}
+      {isGlobalMode && canCreateFinding && (
+        <View style={styles.actionRow}>
+          <TouchableOpacity
+            style={styles.cmActionBtn}
+            onPress={() => router.push('/create-finding')}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="warning-outline" size={17} color="#FFFFFF" />
+            <Text style={styles.actionBtnText}>+ Lapor Temuan Lapangan (Area / Aset)</Text>
+          </TouchableOpacity>
         </View>
       )}
 
