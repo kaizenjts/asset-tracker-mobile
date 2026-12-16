@@ -56,15 +56,15 @@ const getRunStatusMeta = (status: ChecklistRunStatus) => {
     case 'VERIFIED':
       return { bg: PaperTheme.successLight, text: PaperTheme.success, label: 'VERIFIED' };
     case 'SUBMITTED':
-      return { bg: PaperTheme.accentLight, text: PaperTheme.accentColor, label: 'SUBMITTED' };
+      return { bg: PaperTheme.warningLight, text: PaperTheme.warning, label: 'SUBMITTED' };
     case 'IN_PROGRESS':
-      return { bg: PaperTheme.warningLight, text: PaperTheme.warning, label: 'IN PROGRESS' };
+      return { bg: PaperTheme.accentLight, text: PaperTheme.accentColor, label: 'IN PROGRESS' };
     case 'OVERDUE':
       return { bg: PaperTheme.dangerLight, text: PaperTheme.danger, label: 'OVERDUE' };
     case 'REJECTED':
       return { bg: PaperTheme.dangerLight, text: PaperTheme.danger, label: 'REJECTED' };
     default:
-      return { bg: PaperTheme.pillBg, text: PaperTheme.textSecondary, label: 'SCHEDULED' };
+      return { bg: PaperTheme.inputBg, text: PaperTheme.textSecondary, label: 'SCHEDULED' };
   }
 };
 
@@ -325,7 +325,7 @@ export default function ChecklistsScreen() {
             <Ionicons
               name="checkbox-outline"
               size={16}
-              color={activeTab === 'runs' ? '#FFFFFF' : PaperTheme.textSecondary}
+              color={activeTab === 'runs' ? PaperTheme.onAccent : PaperTheme.textSecondary}
             />
             <Text style={[styles.segmentText, activeTab === 'runs' && styles.segmentTextActive]}>
               Run Hari Ini ({runs.length})
@@ -338,7 +338,7 @@ export default function ChecklistsScreen() {
             <Ionicons
               name="calendar-outline"
               size={16}
-              color={activeTab === 'schedules' ? '#FFFFFF' : PaperTheme.textSecondary}
+              color={activeTab === 'schedules' ? PaperTheme.onAccent : PaperTheme.textSecondary}
             />
             <Text
               style={[styles.segmentText, activeTab === 'schedules' && styles.segmentTextActive]}
@@ -569,7 +569,7 @@ export default function ChecklistsScreen() {
                     disabled={isStarting}
                   >
                     {isStarting ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
+                      <ActivityIndicator size="small" color={PaperTheme.onAccent} />
                     ) : (
                       <>
                         <Ionicons
@@ -577,7 +577,7 @@ export default function ChecklistsScreen() {
                             sched.requireQrScan === 'Y' ? 'qr-code-outline' : 'play-circle-outline'
                           }
                           size={17}
-                          color="#FFFFFF"
+                          color={PaperTheme.onAccent}
                         />
                         <Text style={styles.startBtnText}>
                           {sched.requireQrScan === 'Y'
@@ -629,7 +629,7 @@ export default function ChecklistsScreen() {
                   style={({ pressed }) => [styles.modalPrimaryBtn, pressed && styles.pressed]}
                   onPress={() => setIsQrScannerVisible(true)}
                 >
-                  <Ionicons name="qr-code-outline" size={20} color="#FFFFFF" />
+                  <Ionicons name="qr-code-outline" size={20} color={PaperTheme.onAccent} />
                   <Text style={styles.modalPrimaryBtnText}>Scan QR Sekarang</Text>
                 </Pressable>
 
@@ -777,7 +777,7 @@ const styles = StyleSheet.create({
   },
   segmentContainer: {
     flexDirection: 'row',
-    backgroundColor: '#E8EDF2',
+    backgroundColor: PaperTheme.inputBg,
     borderRadius: 12,
     padding: 4,
     gap: 4,
@@ -792,7 +792,7 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
   segmentBtnActive: {
-    backgroundColor: PaperTheme.accentColor,
+    backgroundColor: PaperTheme.accentFill,
   },
   segmentText: {
     fontSize: 13,
@@ -800,7 +800,7 @@ const styles = StyleSheet.create({
     color: PaperTheme.textSecondary,
   },
   segmentTextActive: {
-    color: '#FFFFFF',
+    color: PaperTheme.onAccent,
   },
   statusFilterWrap: {
     paddingVertical: 6,
@@ -841,7 +841,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 12,
     borderWidth: 1,
-    borderColor: 'rgba(207, 34, 46, 0.25)',
+    borderColor: PaperTheme.dangerBorder,
   },
   errorBannerText: {
     flex: 1,
@@ -987,11 +987,11 @@ const styles = StyleSheet.create({
   },
   qrOkPill: {
     backgroundColor: PaperTheme.successLight,
-    borderColor: 'rgba(26, 127, 55, 0.25)',
+    borderColor: PaperTheme.successBorder,
   },
   qrOverridePill: {
     backgroundColor: PaperTheme.warningLight,
-    borderColor: 'rgba(154, 103, 0, 0.25)',
+    borderColor: PaperTheme.warningBorder,
   },
   qrReqBadge: {
     flexDirection: 'row',
@@ -1028,18 +1028,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: PaperTheme.accentColor,
+    backgroundColor: PaperTheme.accentFill,
     borderRadius: 10,
     paddingVertical: 11,
   },
   startBtnText: {
-    color: '#FFFFFF',
+    color: PaperTheme.onAccent,
     fontSize: 13,
     fontWeight: '700',
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.48)',
+    backgroundColor: 'rgba(44, 45, 49, 0.48)',
     justifyContent: 'flex-end',
   },
   modalSheet: {
@@ -1073,12 +1073,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: PaperTheme.accentColor,
+    backgroundColor: PaperTheme.accentFill,
     borderRadius: 12,
     paddingVertical: 14,
   },
   modalPrimaryBtnText: {
-    color: '#FFFFFF',
+    color: PaperTheme.onAccent,
     fontSize: 15,
     fontWeight: '700',
   },
@@ -1089,7 +1089,7 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: PaperTheme.warningLight,
     borderWidth: 1,
-    borderColor: 'rgba(154, 103, 0, 0.35)',
+    borderColor: PaperTheme.warningBorder,
     borderRadius: 12,
     paddingVertical: 13,
   },

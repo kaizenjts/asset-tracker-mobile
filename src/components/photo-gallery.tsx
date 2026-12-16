@@ -157,7 +157,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
     padding: 12,
     borderRadius: 12,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: PaperTheme.zebraBg,
     borderWidth: 1,
     borderColor: PaperTheme.paperBorder,
   },
@@ -201,7 +201,7 @@ const styles = StyleSheet.create({
     height: 82,
     borderRadius: 10,
     overflow: 'hidden',
-    backgroundColor: '#E5E7EB',
+    backgroundColor: PaperTheme.borderColor,
     position: 'relative',
   },
   thumbImg: {

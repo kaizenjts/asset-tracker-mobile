@@ -224,7 +224,7 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.48)',
+    backgroundColor: 'rgba(44, 45, 49, 0.48)',
     justifyContent: 'flex-end',
   },
   sheet: {

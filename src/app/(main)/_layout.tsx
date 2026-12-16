@@ -25,7 +25,7 @@ function CenterScanTabButton() {
         hitSlop={6}
       >
         <View style={styles.centerCircle}>
-          <Ionicons name="qr-code-outline" size={25} color="#FFFFFF" />
+          <Ionicons name="qr-code-outline" size={25} color={PaperTheme.onAccent} />
         </View>
         <Text style={styles.centerLabel} numberOfLines={1}>
           Scan
@@ -208,14 +208,14 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: PaperTheme.accentColor,
+    backgroundColor: PaperTheme.accentFill,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 3,
-    borderColor: '#FFFFFF',
+    borderColor: PaperTheme.topBarBg,
     ...Platform.select({
       ios: {
-        shadowColor: '#0969DA',
+        shadowColor: PaperTheme.brandDark,
         shadowOffset: { width: 0, height: 4 },
         shadowOpacity: 0.28,
         shadowRadius: 8,

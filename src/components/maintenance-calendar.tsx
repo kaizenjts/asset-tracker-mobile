@@ -100,23 +100,23 @@ const formatShortDateId = (isoDate: string): string => {
 
 const getCategoryBadge = (event: CalendarEventItem) => {
   if ((event.status || '').toUpperCase() === 'ON_HOLD') {
-    return { bg: '#FEF3C7', text: '#B45309', label: 'ON HOLD' };
+    return { bg: PaperTheme.warningLight, text: PaperTheme.warning, label: 'ON HOLD' };
   }
   if (event.category === 'OVERDUE_PM') {
-    return { bg: '#FFEBE9', text: '#CF222E', label: 'TERLAMBAT' };
+    return { bg: PaperTheme.dangerLight, text: PaperTheme.danger, label: 'TERLAMBAT' };
   }
   if (event.category === 'OPEN_CM') {
-    return { bg: '#FFEBE9', text: '#CF222E', label: event.status === 'IN_PROGRESS' ? 'CM PROSES' : 'CM AKTIF' };
+    return { bg: PaperTheme.dangerLight, text: PaperTheme.danger, label: event.status === 'IN_PROGRESS' ? 'CM PROSES' : 'CM AKTIF' };
   }
   if (event.category === 'UPCOMING_PM') {
     return event.isProjected
-      ? { bg: '#EBF3FB', text: '#0969DA', label: 'PROYEKSI PM' }
-      : { bg: '#FFF8C5', text: '#9A6700', label: 'JADWAL PM' };
+      ? { bg: PaperTheme.infoLight, text: PaperTheme.info, label: 'PROYEKSI PM' }
+      : { bg: PaperTheme.warningLight, text: PaperTheme.warning, label: 'JADWAL PM' };
   }
   if (event.maintenanceType === 'CORRECTIVE') {
-    return { bg: '#FBEFFF', text: '#8250DF', label: 'RIWAYAT CM' };
+    return { bg: PaperTheme.accentLight, text: PaperTheme.accentColor, label: 'RIWAYAT CM' };
   }
-  return { bg: '#E6F6EC', text: '#1A7F37', label: 'RIWAYAT PM' };
+  return { bg: PaperTheme.successLight, text: PaperTheme.success, label: 'RIWAYAT PM' };
 };
 
 export function MaintenanceCalendar({
@@ -278,10 +278,10 @@ export function MaintenanceCalendar({
       (e) => e.category === 'HISTORY' && e.maintenanceType !== 'CORRECTIVE',
     );
 
-    if (hasUrgent) dots.push('#CF222E');
-    if (hasUpcoming) dots.push('#0969DA');
-    if (hasHistoryCm) dots.push('#8250DF');
-    if (hasHistoryPm) dots.push('#1A7F37');
+    if (hasUrgent) dots.push(PaperTheme.danger);
+    if (hasUpcoming) dots.push(PaperTheme.info);
+    if (hasHistoryCm) dots.push(PaperTheme.accentColor);
+    if (hasHistoryPm) dots.push(PaperTheme.success);
     return dots;
   };
 
@@ -387,27 +387,27 @@ export function MaintenanceCalendar({
 
         {/* Period Summary Strip */}
         <View style={styles.summaryRow}>
-          <View style={[styles.summaryPill, { backgroundColor: '#E6F6EC' }]}>
-            <View style={[styles.legendDot, { backgroundColor: '#1A7F37' }]} />
-            <Text style={[styles.summaryText, { color: '#1A7F37' }]}>
+          <View style={[styles.summaryPill, { backgroundColor: PaperTheme.successLight }]}>
+            <View style={[styles.legendDot, { backgroundColor: PaperTheme.success }]} />
+            <Text style={[styles.summaryText, { color: PaperTheme.success }]}>
               Riwayat PM: {activeSummary.historyPm}
             </Text>
           </View>
-          <View style={[styles.summaryPill, { backgroundColor: '#FBEFFF' }]}>
-            <View style={[styles.legendDot, { backgroundColor: '#8250DF' }]} />
-            <Text style={[styles.summaryText, { color: '#8250DF' }]}>
+          <View style={[styles.summaryPill, { backgroundColor: PaperTheme.accentLight }]}>
+            <View style={[styles.legendDot, { backgroundColor: PaperTheme.accentColor }]} />
+            <Text style={[styles.summaryText, { color: PaperTheme.accentColor }]}>
               Riwayat CM: {activeSummary.historyCm}
             </Text>
           </View>
-          <View style={[styles.summaryPill, { backgroundColor: '#EBF3FB' }]}>
-            <View style={[styles.legendDot, { backgroundColor: '#0969DA' }]} />
-            <Text style={[styles.summaryText, { color: '#0969DA' }]}>
+          <View style={[styles.summaryPill, { backgroundColor: PaperTheme.infoLight }]}>
+            <View style={[styles.legendDot, { backgroundColor: PaperTheme.info }]} />
+            <Text style={[styles.summaryText, { color: PaperTheme.info }]}>
               Jadwal PM: {activeSummary.upcoming}
             </Text>
           </View>
-          <View style={[styles.summaryPill, { backgroundColor: '#FFEBE9' }]}>
-            <View style={[styles.legendDot, { backgroundColor: '#CF222E' }]} />
-            <Text style={[styles.summaryText, { color: '#CF222E' }]}>
+          <View style={[styles.summaryPill, { backgroundColor: PaperTheme.dangerLight }]}>
+            <View style={[styles.legendDot, { backgroundColor: PaperTheme.danger }]} />
+            <Text style={[styles.summaryText, { color: PaperTheme.danger }]}>
               Mendesak: {activeSummary.urgent}
             </Text>
           </View>
@@ -427,10 +427,10 @@ export function MaintenanceCalendar({
                 const isSelectedMonth = item.month === month;
                 const hasEvents = item.total > 0;
                 const tileDots: string[] = [];
-                if (item.urgent > 0) tileDots.push('#CF222E');
-                if (item.upcomingPm > 0) tileDots.push('#0969DA');
-                if (item.historyCm > 0) tileDots.push('#8250DF');
-                if (item.historyPm > 0) tileDots.push('#1A7F37');
+                if (item.urgent > 0) tileDots.push(PaperTheme.danger);
+                if (item.upcomingPm > 0) tileDots.push(PaperTheme.info);
+                if (item.historyCm > 0) tileDots.push(PaperTheme.accentColor);
+                if (item.historyPm > 0) tileDots.push(PaperTheme.success);
 
                 return (
                   <TouchableOpacity
@@ -690,8 +690,8 @@ export function MaintenanceCalendar({
                   </View>
 
                   {ev.priority ? (
-                    <View style={[styles.badge, { backgroundColor: '#FFF1E5' }]}>
-                      <Text style={[styles.badgeText, { color: '#BC4C00' }]}>
+                    <View style={[styles.badge, { backgroundColor: PaperTheme.warningLight }]}>
+                      <Text style={[styles.badgeText, { color: PaperTheme.warning }]}>
                         {ev.priority}
                       </Text>
                     </View>
@@ -831,8 +831,8 @@ const styles = StyleSheet.create({
     borderColor: PaperTheme.borderColor,
   },
   yearMonthTileSelected: {
-    backgroundColor: '#F4F9FF',
-    borderColor: '#B6D7FF',
+    backgroundColor: PaperTheme.accentLight,
+    borderColor: PaperTheme.accentBorder,
   },
   yearMonthTileToday: {
     borderColor: PaperTheme.accentColor,

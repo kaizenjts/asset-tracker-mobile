@@ -364,7 +364,7 @@ export default function LoginScreen() {
             >
               {isLoading ? (
                 <View style={styles.loadingRow}>
-                  <ActivityIndicator size="small" color="#FFFFFF" />
+                  <ActivityIndicator size="small" color={PaperTheme.onAccent} />
                   <Text style={styles.submitButtonText}>Memproses...</Text>
                 </View>
               ) : (
@@ -412,7 +412,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 14,
-    shadowColor: '#1F2328',
+    shadowColor: PaperTheme.brandDark,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.06,
     shadowRadius: 8,
@@ -444,7 +444,7 @@ const styles = StyleSheet.create({
     padding: 24,
     borderWidth: 1,
     borderColor: PaperTheme.borderColor,
-    shadowColor: '#1F2328',
+    shadowColor: PaperTheme.brandDark,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.05,
     shadowRadius: 12,
@@ -472,7 +472,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     backgroundColor: PaperTheme.dangerLight,
     borderWidth: 1,
-    borderColor: '#FFCECB',
+    borderColor: PaperTheme.dangerBorder,
     borderRadius: 10,
     paddingVertical: 11,
     paddingHorizontal: 12,
@@ -550,7 +550,7 @@ const styles = StyleSheet.create({
   // Primary CTA
   submitButton: {
     height: 50,
-    backgroundColor: PaperTheme.accentColor,
+    backgroundColor: PaperTheme.accentFill,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -565,7 +565,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   submitButtonText: {
-    color: '#FFFFFF',
+    color: PaperTheme.onAccent,
     fontSize: 15,
     fontWeight: '600',
     letterSpacing: 0.2,

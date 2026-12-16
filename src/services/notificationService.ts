@@ -2,6 +2,7 @@ import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import { registerDeviceToken } from './logBookService';
 import { isRunningInExpoGo } from 'expo';
+import { PaperTheme } from '@/constants/theme';
 
 // Type helper untuk expo-notifications
 type ExpoNotifications = typeof import('expo-notifications');
@@ -58,7 +59,7 @@ export async function setupNotificationChannel() {
         description: 'Notifikasi jadwal servis dan pemeliharaan aset (BM)',
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
-        lightColor: '#0969DA',
+        lightColor: PaperTheme.accentFill,
         enableVibrate: true,
         sound: 'default',
       });
@@ -68,7 +69,7 @@ export async function setupNotificationChannel() {
         description: 'Saluran cadangan untuk notifikasi background FCM',
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
-        lightColor: '#0969DA',
+        lightColor: PaperTheme.accentFill,
         enableVibrate: true,
         sound: 'default',
       });

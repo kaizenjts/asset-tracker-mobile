@@ -967,10 +967,10 @@ const styles = StyleSheet.create({
     color: PaperTheme.danger,
   },
   overridePhotoCard: {
-    backgroundColor: '#FFFBEB',
+    backgroundColor: PaperTheme.warningLight,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(154, 103, 0, 0.35)',
+    borderColor: PaperTheme.warningBorder,
     padding: 14,
     gap: 8,
   },
@@ -998,7 +998,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   itemCardFail: {
-    borderColor: 'rgba(207, 34, 46, 0.45)',
+    borderColor: PaperTheme.dangerBorder,
     backgroundColor: '#FFFDFD',
   },
   itemHeaderRow: {
@@ -1068,7 +1068,7 @@ const styles = StyleSheet.create({
     borderColor: PaperTheme.danger,
   },
   segNaActive: {
-    backgroundColor: '#E2E8F0',
+    backgroundColor: PaperTheme.subTotalBg,
     borderColor: PaperTheme.textSecondary,
   },
   segText: {
@@ -1178,7 +1178,7 @@ const styles = StyleSheet.create({
     opacity: 0.7,
   },
   evidenceBox: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: PaperTheme.zebraBg,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: PaperTheme.borderColor,
@@ -1210,7 +1210,7 @@ const styles = StyleSheet.create({
     height: 72,
     borderRadius: 10,
     overflow: 'hidden',
-    backgroundColor: '#E5E7EB',
+    backgroundColor: PaperTheme.borderColor,
   },
   photoThumb: {
     width: '100%',

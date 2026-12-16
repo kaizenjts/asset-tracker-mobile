@@ -639,7 +639,7 @@ export default function BerandaScreen() {
           accessibilityLabel={`${summary.onHoldTickets} tiket sedang on hold. Ketuk untuk melihat.`}
         >
           <View style={[styles.alertIconBox, styles.alertIconWarning]}>
-            <Ionicons name="pause-circle-outline" size={20} color="#B45309" />
+            <Ionicons name="pause-circle-outline" size={20} color={PaperTheme.warning} />
           </View>
           <View style={styles.alertContent}>
             <Text style={styles.alertTitleWarning} numberOfLines={1}>
@@ -774,7 +774,7 @@ export default function BerandaScreen() {
                           height: t.height,
                           backgroundColor: t.isLatest
                             ? PaperTheme.accentColor
-                            : 'rgba(9, 105, 218, 0.22)',
+                            : PaperTheme.accentBorder,
                         },
                       ]}
                     />
@@ -1242,7 +1242,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: PaperTheme.accentLight,
     borderWidth: 1,
-    borderColor: 'rgba(9, 105, 218, 0.2)',
+    borderColor: PaperTheme.accentBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1285,7 +1285,7 @@ const styles = StyleSheet.create({
   },
   logoutButton: {
     backgroundColor: PaperTheme.dangerLight,
-    borderColor: '#FFDCD9',
+    borderColor: PaperTheme.dangerBorder,
   },
   notificationDot: {
     position: 'absolute',
@@ -1317,7 +1317,7 @@ const styles = StyleSheet.create({
     gap: 10,
     backgroundColor: PaperTheme.cardBg,
     borderWidth: 1,
-    borderColor: '#FFDCD9',
+    borderColor: PaperTheme.dangerBorder,
     borderRadius: 16,
     padding: 12,
     marginBottom: 14,
@@ -1352,11 +1352,11 @@ const styles = StyleSheet.create({
   },
   alertBannerDanger: {
     backgroundColor: PaperTheme.dangerLight,
-    borderColor: '#FF8182',
+    borderColor: PaperTheme.dangerBorder,
   },
   alertBannerWarning: {
     backgroundColor: PaperTheme.warningLight,
-    borderColor: '#D4A72C',
+    borderColor: PaperTheme.warningBorder,
   },
   alertIconBox: {
     width: 38,
@@ -1366,10 +1366,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   alertIconDanger: {
-    backgroundColor: 'rgba(207, 34, 46, 0.12)',
+    backgroundColor: PaperTheme.dangerLight,
   },
   alertIconWarning: {
-    backgroundColor: 'rgba(154, 103, 0, 0.12)',
+    backgroundColor: PaperTheme.warningLight,
   },
   alertContent: {
     flex: 1,
@@ -1381,7 +1381,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   alertSubtitleDanger: {
-    color: '#82071E',
+    color: PaperTheme.danger,
     fontSize: 12,
   },
   alertTitleWarning: {
@@ -1390,7 +1390,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   alertSubtitleWarning: {
-    color: '#633C01',
+    color: PaperTheme.warning,
     fontSize: 12,
   },
   alertAction: {
@@ -1674,11 +1674,11 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-start',
   },
   skeletonLine: {
-    backgroundColor: '#E8ECEF',
+    backgroundColor: PaperTheme.inputBg,
     borderRadius: 8,
   },
   skeletonTile: {
-    backgroundColor: '#E8ECEF',
+    backgroundColor: PaperTheme.inputBg,
   },
 
   // Section Headers
@@ -1732,15 +1732,15 @@ const styles = StyleSheet.create({
   },
   quickActionTilePrimary: {
     backgroundColor: PaperTheme.accentLight,
-    borderColor: 'rgba(9, 105, 218, 0.28)',
+    borderColor: PaperTheme.accentBorder,
   },
   quickActionTileSuccess: {
     backgroundColor: PaperTheme.successLight,
-    borderColor: 'rgba(26, 127, 55, 0.25)',
+    borderColor: PaperTheme.successBorder,
   },
   quickActionTileWarning: {
     backgroundColor: PaperTheme.warningLight,
-    borderColor: 'rgba(154, 103, 0, 0.28)',
+    borderColor: PaperTheme.warningBorder,
   },
   quickActionLabel: {
     color: PaperTheme.textPrimary,

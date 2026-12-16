@@ -1,3 +1,4 @@
+import { PaperTheme } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { router, useFocusEffect } from 'expo-router';
@@ -52,51 +53,51 @@ const CONDITION_OPTIONS: ConditionOption[] = [
     label: 'Baik',
     shortLabel: 'Baik',
     icon: 'checkmark-circle-outline',
-    color: '#1A7F37',
-    bg: '#DAFBE1',
-    border: '#2DA44E',
+    color: PaperTheme.success,
+    bg: PaperTheme.successLight,
+    border: PaperTheme.success,
   },
   {
     label: 'Rusak Ringan',
     shortLabel: 'Rusak Ringan',
     icon: 'warning-outline',
-    color: '#9A6700',
-    bg: '#FFF8C5',
-    border: '#D4A72C',
+    color: PaperTheme.warning,
+    bg: PaperTheme.warningLight,
+    border: PaperTheme.warningBorder,
   },
   {
     label: 'Rusak Berat',
     shortLabel: 'Rusak Berat',
     icon: 'alert-circle-outline',
-    color: '#CF222E',
-    bg: '#FFEBE9',
-    border: '#FA4549',
+    color: PaperTheme.danger,
+    bg: PaperTheme.dangerLight,
+    border: PaperTheme.danger,
   },
   {
     label: 'Hilang / Tidak Ditemukan',
     shortLabel: 'Hilang',
     icon: 'help-circle-outline',
-    color: '#57606A',
-    bg: '#EAECEF',
-    border: '#8C959F',
+    color: PaperTheme.textSecondary,
+    bg: PaperTheme.borderColor,
+    border: PaperTheme.textMuted,
   },
 ];
 
 function getConditionVisual(kondisi?: string) {
   const val = (kondisi || '').toLowerCase();
   if (val.includes('baik')) {
-    return { color: '#1A7F37', bg: '#DAFBE1', border: '#ACEEBB' };
+    return { color: PaperTheme.success, bg: PaperTheme.successLight, border: PaperTheme.successBorder };
   }
   if (val.includes('ringan')) {
-    return { color: '#9A6700', bg: '#FFF8C5', border: '#E3B341' };
+    return { color: PaperTheme.warning, bg: PaperTheme.warningLight, border: PaperTheme.warningBorder };
   }
   if (val.includes('berat') || val.includes('rusak')) {
-    return { color: '#CF222E', bg: '#FFEBE9', border: '#FF8182' };
+    return { color: PaperTheme.danger, bg: PaperTheme.dangerLight, border: PaperTheme.dangerBorder };
   }
   if (val.includes('hilang')) {
-    return { color: '#57606A', bg: '#EAECEF', border: '#D0D7DE' };
+    return { color: PaperTheme.textSecondary, bg: PaperTheme.borderColor, border: PaperTheme.paperBorder };
   }
-  return { color: '#57606A', bg: '#F1F3F5', border: '#D0D7DE' };
+  return { color: PaperTheme.textSecondary, bg: PaperTheme.inputBg, border: PaperTheme.paperBorder };
 }
 
 export default function StockOpnameScreen() {
@@ -509,7 +510,7 @@ export default function StockOpnameScreen() {
             <Ionicons
               name={isCompleted ? 'checkmark-circle' : 'ellipse-outline'}
               size={18}
-              color={isCompleted ? '#1A7F37' : '#8C959F'}
+              color={isCompleted ? PaperTheme.success : PaperTheme.textMuted}
             />
             <Text style={styles.assetIdText} numberOfLines={1}>
               {item.assetId}
@@ -539,13 +540,13 @@ export default function StockOpnameScreen() {
 
         <View style={styles.metaRow}>
           <View style={styles.metaTag}>
-            <Ionicons name="cube-outline" size={13} color="#0969DA" />
+            <Ionicons name="cube-outline" size={13} color={PaperTheme.accentColor} />
             <Text style={styles.metaTagPrimaryText} numberOfLines={1}>
               {item.category || 'Aset'}
             </Text>
           </View>
           <View style={styles.metaTagNeutral}>
-            <Ionicons name="document-text-outline" size={13} color="#656D76" />
+            <Ionicons name="document-text-outline" size={13} color={PaperTheme.textMuted} />
             <Text style={styles.metaTagNeutralText} numberOfLines={1}>
               {item.kkNo || '-'}
             </Text>
@@ -577,7 +578,7 @@ export default function StockOpnameScreen() {
 
             {item.catatan ? (
               <View style={styles.noteRow}>
-                <Ionicons name="chatbubble-ellipses-outline" size={13} color="#656D76" />
+                <Ionicons name="chatbubble-ellipses-outline" size={13} color={PaperTheme.textMuted} />
                 <Text style={styles.noteText} numberOfLines={2}>
                   {item.catatan}
                 </Text>
@@ -595,7 +596,7 @@ export default function StockOpnameScreen() {
       {/* Banner Peringatan jika Sesi Tidak Aktif */}
       {selectedHeader && !sessionActive && (
         <View style={styles.inactiveBanner}>
-          <Ionicons name="alert-circle" size={18} color="#9A6700" />
+          <Ionicons name="alert-circle" size={18} color={PaperTheme.warning} />
           <View style={styles.inactiveBannerBody}>
             <Text style={styles.inactiveBannerTitle}>Sesi {sessionStatus?.label}</Text>
             <Text style={styles.inactiveBannerText}>
@@ -627,7 +628,7 @@ export default function StockOpnameScreen() {
               <Text
                 style={[
                   styles.progressPercentText,
-                  isAllDone && { color: '#1A7F37' },
+                  isAllDone && { color: PaperTheme.success },
                 ]}
               >
                 {progressPercent}%
@@ -641,7 +642,7 @@ export default function StockOpnameScreen() {
                 styles.progressFill,
                 {
                   width: `${Math.min(100, progressPercent)}%`,
-                  backgroundColor: isAllDone ? '#1A7F37' : '#0969DA',
+                  backgroundColor: isAllDone ? PaperTheme.success : PaperTheme.accentColor,
                 },
               ]}
             />
@@ -654,12 +655,12 @@ export default function StockOpnameScreen() {
             </View>
             <View style={styles.metricDivider} />
             <View style={styles.metricCell}>
-              <Text style={[styles.metricNumber, { color: '#1A7F37' }]}>{completedInLoc}</Text>
+              <Text style={[styles.metricNumber, { color: PaperTheme.success }]}>{completedInLoc}</Text>
               <Text style={styles.metricLabel}>Terverifikasi</Text>
             </View>
             <View style={styles.metricDivider} />
             <View style={styles.metricCell}>
-              <Text style={[styles.metricNumber, { color: pendingInLoc > 0 ? '#9A6700' : '#656D76' }]}>
+              <Text style={[styles.metricNumber, { color: pendingInLoc > 0 ? PaperTheme.warning : PaperTheme.textMuted }]}>
                 {pendingInLoc}
               </Text>
               <Text style={styles.metricLabel}>Tersisa</Text>
@@ -671,11 +672,11 @@ export default function StockOpnameScreen() {
       {/* Pencarian & Segmented Control iOS */}
       <View style={styles.controlsSection}>
         <View style={styles.searchBar}>
-          <Ionicons name="search" size={17} color="#656D76" />
+          <Ionicons name="search" size={17} color={PaperTheme.textMuted} />
           <TextInput
             style={styles.searchInput}
             placeholder="Cari ID Aset, nama, atau no. KK"
-            placeholderTextColor="#8C959F"
+            placeholderTextColor={PaperTheme.textMuted}
             value={searchQuery}
             onChangeText={setSearchQuery}
             returnKeyType="search"
@@ -689,7 +690,7 @@ export default function StockOpnameScreen() {
               accessibilityRole="button"
               accessibilityLabel="Hapus pencarian"
             >
-              <Ionicons name="close-circle" size={18} color="#8C959F" />
+              <Ionicons name="close-circle" size={18} color={PaperTheme.textMuted} />
             </TouchableOpacity>
           )}
         </View>
@@ -743,13 +744,13 @@ export default function StockOpnameScreen() {
           { alignItems: 'center', justifyContent: 'center', padding: 24 },
         ]}
       >
-        <Ionicons name="lock-closed-outline" size={44} color="#6E7781" />
+        <Ionicons name="lock-closed-outline" size={44} color={PaperTheme.textMuted} />
         <Text
           style={{
             marginTop: 12,
             fontSize: 16,
             fontWeight: '700',
-            color: '#1F2328',
+            color: PaperTheme.textPrimary,
             textAlign: 'center',
           }}
         >
@@ -759,7 +760,7 @@ export default function StockOpnameScreen() {
           style={{
             marginTop: 6,
             fontSize: 13,
-            color: '#57606A',
+            color: PaperTheme.textSecondary,
             textAlign: 'center',
             lineHeight: 19,
           }}
@@ -786,7 +787,7 @@ export default function StockOpnameScreen() {
               <View
                 style={[
                   styles.statusDot,
-                  { backgroundColor: sessionActive ? '#1A7F37' : '#CF222E' },
+                  { backgroundColor: sessionActive ? PaperTheme.success : PaperTheme.danger },
                 ]}
               />
               <Text style={styles.sessionTitleText} numberOfLines={1}>
@@ -794,7 +795,7 @@ export default function StockOpnameScreen() {
                   ? `${selectedHeader.txnId} · ${selectedHeader.descs}`
                   : 'Pilih Sesi Opname'}
               </Text>
-              <Ionicons name="chevron-down" size={15} color="#57606A" />
+              <Ionicons name="chevron-down" size={15} color={PaperTheme.textSecondary} />
             </View>
             {selectedHeader ? (
               <Text style={styles.sessionPeriodText} numberOfLines={1}>
@@ -818,7 +819,7 @@ export default function StockOpnameScreen() {
             accessibilityRole="button"
             accessibilityLabel="Buka laporan kertas kerja"
           >
-            <Ionicons name="document-text-outline" size={16} color="#0969DA" />
+            <Ionicons name="document-text-outline" size={16} color={PaperTheme.accentColor} />
             <Text style={styles.reportBtnText}>Report</Text>
           </TouchableOpacity>
         </View>
@@ -846,11 +847,11 @@ export default function StockOpnameScreen() {
               selectedLocation?.location || 'belum dipilih'
             }`}
           >
-            <Ionicons name="location-sharp" size={14} color="#0969DA" />
+            <Ionicons name="location-sharp" size={14} color={PaperTheme.accentColor} />
             <Text style={styles.locationChipText} numberOfLines={1}>
               {selectedLocation?.location || 'Pilih Lokasi'}
             </Text>
-            <Ionicons name="chevron-down" size={13} color="#0969DA" />
+            <Ionicons name="chevron-down" size={13} color={PaperTheme.accentColor} />
           </TouchableOpacity>
 
           {sessionStatus ? (
@@ -863,7 +864,7 @@ export default function StockOpnameScreen() {
               <Text
                 style={[
                   styles.headerStatusText,
-                  { color: sessionActive ? '#1A7F37' : '#CF222E' },
+                  { color: sessionActive ? PaperTheme.success : PaperTheme.danger },
                 ]}
               >
                 {sessionStatus.label}
@@ -876,7 +877,7 @@ export default function StockOpnameScreen() {
       {/* 2. Daftar Aset (Content-Driven Scroll) */}
       {isLoading ? (
         <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color="#0969DA" />
+          <ActivityIndicator size="large" color={PaperTheme.accentColor} />
           <Text style={styles.loadingText}>Memuat kertas kerja aset...</Text>
         </View>
       ) : (
@@ -897,8 +898,8 @@ export default function StockOpnameScreen() {
                 await loadHeaders(selectedHeader?.txnId);
                 setIsRefreshing(false);
               }}
-              tintColor="#0969DA"
-              colors={['#0969DA']}
+              tintColor={PaperTheme.accentColor}
+              colors={[PaperTheme.accentColor]}
             />
           }
           ListEmptyComponent={
@@ -917,10 +918,10 @@ export default function StockOpnameScreen() {
                   size={28}
                   color={
                     errorMessage
-                      ? '#CF222E'
+                      ? PaperTheme.danger
                       : filterStatus === 'pending' && isAllDone
-                        ? '#1A7F37'
-                        : '#656D76'
+                        ? PaperTheme.success
+                        : PaperTheme.textMuted
                   }
                 />
               </View>
@@ -957,7 +958,7 @@ export default function StockOpnameScreen() {
                   onPress={() => loadHeaders(selectedHeader?.txnId)}
                   activeOpacity={0.8}
                 >
-                  <Ionicons name="refresh" size={16} color="#FFFFFF" />
+                  <Ionicons name="refresh" size={16} color={PaperTheme.onAccent} />
                   <Text style={styles.emptyActionBtnText}>Coba Lagi</Text>
                 </TouchableOpacity>
               ) : (!selectedHeader || !sessionActive) && (
@@ -966,7 +967,7 @@ export default function StockOpnameScreen() {
                   onPress={openSessionModal}
                   activeOpacity={0.8}
                 >
-                  <Ionicons name="swap-horizontal" size={16} color="#FFFFFF" />
+                  <Ionicons name="swap-horizontal" size={16} color={PaperTheme.onAccent} />
                   <Text style={styles.emptyActionBtnText}>Pilih Sesi Lain</Text>
                 </TouchableOpacity>
               )}
@@ -994,9 +995,9 @@ export default function StockOpnameScreen() {
           accessibilityRole="button"
           accessibilityLabel="Pindai barcode aset dengan kamera"
         >
-          <Ionicons name="barcode-outline" size={22} color="#FFFFFF" />
+          <Ionicons name="barcode-outline" size={22} color={PaperTheme.onAccent} />
           <Text style={styles.scanFloatingBtnText}>Pindai Barcode</Text>
-          <Ionicons name="scan-outline" size={18} color="rgba(255,255,255,0.85)" />
+          <Ionicons name="scan-outline" size={18} color={PaperTheme.onAccent} />
         </TouchableOpacity>
       </View>
 
@@ -1033,7 +1034,7 @@ export default function StockOpnameScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Tutup pilihan sesi"
               >
-                <Ionicons name="close" size={20} color="#1F2328" />
+                <Ionicons name="close" size={20} color={PaperTheme.textPrimary} />
               </TouchableOpacity>
             </View>
 
@@ -1071,13 +1072,13 @@ export default function StockOpnameScreen() {
                         <View
                           style={[
                             styles.statusDotSmall,
-                            { backgroundColor: isActive ? '#1A7F37' : '#CF222E' },
+                            { backgroundColor: isActive ? PaperTheme.success : PaperTheme.danger },
                           ]}
                         />
                         <Text
                           style={[
                             styles.statusTagText,
-                            { color: isActive ? '#1A7F37' : '#CF222E' },
+                            { color: isActive ? PaperTheme.success : PaperTheme.danger },
                           ]}
                         >
                           {status.label}
@@ -1090,7 +1091,7 @@ export default function StockOpnameScreen() {
                     </Text>
 
                     <View style={styles.sessionDateRow}>
-                      <Ionicons name="calendar-outline" size={13} color="#656D76" />
+                      <Ionicons name="calendar-outline" size={13} color={PaperTheme.textMuted} />
                       <Text style={styles.sessionDateText}>
                         {formatDateDisplay(item.startDate)} – {formatDateDisplay(item.endDate)}
                       </Text>
@@ -1120,7 +1121,7 @@ export default function StockOpnameScreen() {
 
                     {isSelected && (
                       <View style={styles.sessionSelectedFooter}>
-                        <Ionicons name="checkmark-circle" size={16} color="#0969DA" />
+                        <Ionicons name="checkmark-circle" size={16} color={PaperTheme.accentColor} />
                         <Text style={styles.sessionSelectedText}>Sedang Digunakan</Text>
                       </View>
                     )}
@@ -1129,7 +1130,7 @@ export default function StockOpnameScreen() {
               }}
               ListEmptyComponent={
                 <View style={styles.sheetEmpty}>
-                  <Ionicons name="file-tray-outline" size={32} color="#8C959F" />
+                  <Ionicons name="file-tray-outline" size={32} color={PaperTheme.textMuted} />
                   <Text style={styles.sheetEmptyText}>
                     Tidak ada sesi stock opname yang tersedia.
                   </Text>
@@ -1173,7 +1174,7 @@ export default function StockOpnameScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Tutup pilihan lokasi"
               >
-                <Ionicons name="close" size={20} color="#1F2328" />
+                <Ionicons name="close" size={20} color={PaperTheme.textPrimary} />
               </TouchableOpacity>
             </View>
 
@@ -1198,20 +1199,20 @@ export default function StockOpnameScreen() {
                     <View
                       style={[
                         styles.locIconWrap,
-                        isSelected && { backgroundColor: '#DDF4FF', borderColor: '#B6E3FF' },
+                        isSelected && { backgroundColor: PaperTheme.accentLight, borderColor: PaperTheme.accentBorder },
                       ]}
                     >
                       <Ionicons
                         name="business-outline"
                         size={19}
-                        color={isSelected ? '#0969DA' : '#57606A'}
+                        color={isSelected ? PaperTheme.accentColor : PaperTheme.textSecondary}
                       />
                     </View>
 
                     <View style={styles.locOptionBody}>
                       <View style={styles.locOptionTitleRow}>
                         <Text
-                          style={[styles.locOptionTitle, isSelected && { color: '#0969DA' }]}
+                          style={[styles.locOptionTitle, isSelected && { color: PaperTheme.accentColor }]}
                           numberOfLines={1}
                         >
                           {loc.location}
@@ -1227,7 +1228,7 @@ export default function StockOpnameScreen() {
                             styles.locMiniFill,
                             {
                               width: `${Math.min(100, locPct)}%`,
-                              backgroundColor: locPct >= 100 ? '#1A7F37' : '#0969DA',
+                              backgroundColor: locPct >= 100 ? PaperTheme.success : PaperTheme.accentColor,
                             },
                           ]}
                         />
@@ -1238,7 +1239,7 @@ export default function StockOpnameScreen() {
                       <Ionicons
                         name="checkmark-circle"
                         size={20}
-                        color="#0969DA"
+                        color={PaperTheme.accentColor}
                         style={{ marginLeft: 10 }}
                       />
                     )}
@@ -1371,7 +1372,7 @@ export default function StockOpnameScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Tutup form verifikasi"
               >
-                <Ionicons name="close" size={20} color="#1F2328" />
+                <Ionicons name="close" size={20} color={PaperTheme.textPrimary} />
               </TouchableOpacity>
             </View>
 
@@ -1387,13 +1388,13 @@ export default function StockOpnameScreen() {
                 </Text>
                 <View style={styles.verifyMetaRow}>
                   <View style={styles.verifyMetaItem}>
-                    <Ionicons name="location-outline" size={14} color="#57606A" />
+                    <Ionicons name="location-outline" size={14} color={PaperTheme.textSecondary} />
                     <Text style={styles.verifyMetaText} numberOfLines={1}>
                       {activeItem?.location || '-'}
                     </Text>
                   </View>
                   <View style={styles.verifyMetaItem}>
-                    <Ionicons name="cube-outline" size={14} color="#57606A" />
+                    <Ionicons name="cube-outline" size={14} color={PaperTheme.textSecondary} />
                     <Text style={styles.verifyMetaText} numberOfLines={1}>
                       {activeItem?.category || '-'}
                     </Text>
@@ -1414,7 +1415,7 @@ export default function StockOpnameScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Kurangi kuantitas"
                 >
-                  <Ionicons name="remove" size={22} color="#1F2328" />
+                  <Ionicons name="remove" size={22} color={PaperTheme.textPrimary} />
                 </TouchableOpacity>
 
                 <TextInput
@@ -1436,7 +1437,7 @@ export default function StockOpnameScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Tambah kuantitas"
                 >
-                  <Ionicons name="add" size={22} color="#1F2328" />
+                  <Ionicons name="add" size={22} color={PaperTheme.textPrimary} />
                 </TouchableOpacity>
               </View>
               {qtyError ? <Text style={styles.inlineErrorText}>{qtyError}</Text> : null}
@@ -1464,7 +1465,7 @@ export default function StockOpnameScreen() {
                       <Ionicons
                         name={isSelected ? 'checkmark-circle' : cond.icon}
                         size={17}
-                        color={isSelected ? cond.color : '#656D76'}
+                        color={isSelected ? cond.color : PaperTheme.textMuted}
                       />
                       <Text
                         style={[
@@ -1485,7 +1486,7 @@ export default function StockOpnameScreen() {
               <TextInput
                 style={styles.catatanInput}
                 placeholder="Tambahkan keterangan temuan fisik..."
-                placeholderTextColor="#8C959F"
+                placeholderTextColor={PaperTheme.textMuted}
                 multiline
                 numberOfLines={3}
                 value={inputCatatan}
@@ -1505,10 +1506,10 @@ export default function StockOpnameScreen() {
                   accessibilityLabel="Simpan hasil verifikasi opname"
                 >
                   {isSaving ? (
-                    <ActivityIndicator color="#FFFFFF" />
+                    <ActivityIndicator color={PaperTheme.onAccent} />
                   ) : (
                     <>
-                      <Ionicons name="checkmark-circle-outline" size={20} color="#FFFFFF" />
+                      <Ionicons name="checkmark-circle-outline" size={20} color={PaperTheme.onAccent} />
                       <Text style={styles.saveOpnameBtnText}>Simpan Hasil Opname</Text>
                     </>
                   )}
@@ -1518,7 +1519,7 @@ export default function StockOpnameScreen() {
                   style={{
                     marginTop: 12,
                     fontSize: 12,
-                    color: '#57606A',
+                    color: PaperTheme.textSecondary,
                     textAlign: 'center',
                   }}
                 >
@@ -1536,7 +1537,7 @@ export default function StockOpnameScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F4F6F8',
+    backgroundColor: PaperTheme.screenBg,
   },
 
   /* 1. Context Header */
@@ -1546,7 +1547,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#D0D7DE',
+    borderBottomColor: PaperTheme.paperBorder,
     gap: 10,
   },
   contextTopRow: {
@@ -1578,12 +1579,12 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     fontSize: 16,
     fontWeight: '700',
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     letterSpacing: -0.2,
   },
   sessionPeriodText: {
     fontSize: 12,
-    color: '#656D76',
+    color: PaperTheme.textMuted,
     marginTop: 2,
     marginLeft: 14,
   },
@@ -1591,7 +1592,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#EBF3FB',
+    backgroundColor: PaperTheme.accentLight,
     paddingHorizontal: 12,
     height: 36,
     borderRadius: 18,
@@ -1599,7 +1600,7 @@ const styles = StyleSheet.create({
   reportBtnText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#0969DA',
+    color: PaperTheme.accentColor,
   },
   contextBottomRow: {
     flexDirection: 'row',
@@ -1611,9 +1612,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#F6F8FA',
+    backgroundColor: PaperTheme.pillBg,
     borderWidth: 1,
-    borderColor: '#D0D7DE',
+    borderColor: PaperTheme.paperBorder,
     paddingHorizontal: 12,
     height: 34,
     borderRadius: 17,
@@ -1625,7 +1626,7 @@ const styles = StyleSheet.create({
   locationChipText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     flexShrink: 1,
   },
   headerStatusPill: {
@@ -1634,10 +1635,10 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   headerStatusPillActive: {
-    backgroundColor: '#DAFBE1',
+    backgroundColor: PaperTheme.successLight,
   },
   headerStatusPillInactive: {
-    backgroundColor: '#FFEBE9',
+    backgroundColor: PaperTheme.dangerLight,
   },
   headerStatusText: {
     fontSize: 11,
@@ -1654,9 +1655,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#FFF8C5',
+    backgroundColor: PaperTheme.warningLight,
     borderWidth: 1,
-    borderColor: '#E3B341',
+    borderColor: PaperTheme.warningBorder,
     borderRadius: 14,
     padding: 12,
   },
@@ -1666,16 +1667,16 @@ const styles = StyleSheet.create({
   inactiveBannerTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#734F00',
+    color: PaperTheme.warning,
   },
   inactiveBannerText: {
     fontSize: 12,
-    color: '#734F00',
+    color: PaperTheme.warning,
     marginTop: 2,
     lineHeight: 16,
   },
   inactiveBannerBtn: {
-    backgroundColor: '#9A6700',
+    backgroundColor: PaperTheme.warning,
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 8,
@@ -1691,8 +1692,8 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#E1E4E8',
-    shadowColor: '#0F172A',
+    borderColor: PaperTheme.borderColor,
+    shadowColor: PaperTheme.brandDark,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.04,
     shadowRadius: 4,
@@ -1710,17 +1711,17 @@ const styles = StyleSheet.create({
   progressEyebrow: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#656D76',
+    color: PaperTheme.textMuted,
     letterSpacing: 0.6,
   },
   progressLocationName: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     marginTop: 2,
   },
   progressPercentBadge: {
-    backgroundColor: '#F4F6F8',
+    backgroundColor: PaperTheme.screenBg,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 10,
@@ -1728,12 +1729,12 @@ const styles = StyleSheet.create({
   progressPercentText: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#0969DA',
+    color: PaperTheme.accentColor,
     fontVariant: ['tabular-nums'],
   },
   progressTrack: {
     height: 8,
-    backgroundColor: '#E8EDF2',
+    backgroundColor: PaperTheme.inputBg,
     borderRadius: 4,
     marginTop: 14,
     overflow: 'hidden',
@@ -1748,7 +1749,7 @@ const styles = StyleSheet.create({
     marginTop: 14,
     paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#E1E4E8',
+    borderTopColor: PaperTheme.borderColor,
   },
   metricCell: {
     flex: 1,
@@ -1757,18 +1758,18 @@ const styles = StyleSheet.create({
   metricNumber: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     fontVariant: ['tabular-nums'],
   },
   metricLabel: {
     fontSize: 12,
-    color: '#656D76',
+    color: PaperTheme.textMuted,
     marginTop: 2,
   },
   metricDivider: {
     width: StyleSheet.hairlineWidth,
     height: 28,
-    backgroundColor: '#D0D7DE',
+    backgroundColor: PaperTheme.paperBorder,
   },
 
   /* Search & iOS Segmented Control */
@@ -1784,17 +1785,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 44,
     borderWidth: 1,
-    borderColor: '#D0D7DE',
+    borderColor: PaperTheme.paperBorder,
   },
   searchInput: {
     flex: 1,
     fontSize: 15,
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     paddingVertical: 0,
   },
   segmentedControl: {
     flexDirection: 'row',
-    backgroundColor: '#E8ECF0',
+    backgroundColor: PaperTheme.inputBg,
     borderRadius: 10,
     padding: 3,
     gap: 3,
@@ -1811,7 +1812,7 @@ const styles = StyleSheet.create({
   },
   segmentBtnActive: {
     backgroundColor: '#FFFFFF',
-    shadowColor: '#0F172A',
+    shadowColor: PaperTheme.brandDark,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.08,
     shadowRadius: 2,
@@ -1820,10 +1821,10 @@ const styles = StyleSheet.create({
   segmentText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#57606A',
+    color: PaperTheme.textSecondary,
   },
   segmentTextActive: {
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     fontWeight: '700',
   },
   segmentCountPill: {
@@ -1833,16 +1834,16 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   segmentCountPillActive: {
-    backgroundColor: '#EBF3FB',
+    backgroundColor: PaperTheme.accentLight,
   },
   segmentCountText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#57606A',
+    color: PaperTheme.textSecondary,
     fontVariant: ['tabular-nums'],
   },
   segmentCountTextActive: {
-    color: '#0969DA',
+    color: PaperTheme.accentColor,
   },
 
   /* 3. Asset List & Cards */
@@ -1857,16 +1858,16 @@ const styles = StyleSheet.create({
     padding: 14,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: '#E1E4E8',
-    shadowColor: '#0F172A',
+    borderColor: PaperTheme.borderColor,
+    shadowColor: PaperTheme.brandDark,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.03,
     shadowRadius: 3,
     elevation: 1,
   },
   assetCardCompleted: {
-    borderColor: '#ACEEBB',
-    backgroundColor: '#FAFEFB',
+    borderColor: PaperTheme.successBorder,
+    backgroundColor: PaperTheme.zebraBg,
   },
   cardTopRow: {
     flexDirection: 'row',
@@ -1885,7 +1886,7 @@ const styles = StyleSheet.create({
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     fontSize: 13,
     fontWeight: '700',
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     fontVariant: ['tabular-nums'],
   },
   statusPill: {
@@ -1894,25 +1895,25 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   statusPillPending: {
-    backgroundColor: '#F1F3F5',
+    backgroundColor: PaperTheme.inputBg,
   },
   statusPillCompleted: {
-    backgroundColor: '#DAFBE1',
+    backgroundColor: PaperTheme.successLight,
   },
   statusPillText: {
     fontSize: 11,
     fontWeight: '700',
   },
   statusPillTextPending: {
-    color: '#57606A',
+    color: PaperTheme.textSecondary,
   },
   statusPillTextCompleted: {
-    color: '#1A7F37',
+    color: PaperTheme.success,
   },
   assetNameText: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     lineHeight: 21,
     marginTop: 8,
   },
@@ -1927,7 +1928,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#EBF3FB',
+    backgroundColor: PaperTheme.accentLight,
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
@@ -1936,29 +1937,29 @@ const styles = StyleSheet.create({
   metaTagPrimaryText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#0969DA',
+    color: PaperTheme.accentColor,
   },
   metaTagNeutral: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#F6F8FA',
+    backgroundColor: PaperTheme.pillBg,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#D0D7DE',
+    borderColor: PaperTheme.paperBorder,
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
   },
   metaTagNeutralText: {
     fontSize: 12,
-    color: '#57606A',
+    color: PaperTheme.textSecondary,
     fontVariant: ['tabular-nums'],
   },
   resultStrip: {
     marginTop: 10,
     paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#D0D7DE',
+    borderTopColor: PaperTheme.paperBorder,
     gap: 6,
   },
   resultStripRow: {
@@ -1974,12 +1975,12 @@ const styles = StyleSheet.create({
   },
   resultLabel: {
     fontSize: 12,
-    color: '#656D76',
+    color: PaperTheme.textMuted,
   },
   resultValue: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     fontVariant: ['tabular-nums'],
   },
   kondisiBadge: {
@@ -1996,7 +1997,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 6,
-    backgroundColor: '#F6F8FA',
+    backgroundColor: PaperTheme.pillBg,
     paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 6,
@@ -2004,7 +2005,7 @@ const styles = StyleSheet.create({
   noteText: {
     flex: 1,
     fontSize: 12,
-    color: '#57606A',
+    color: PaperTheme.textSecondary,
     lineHeight: 16,
   },
 
@@ -2016,7 +2017,7 @@ const styles = StyleSheet.create({
     padding: 32,
   },
   loadingText: {
-    color: '#656D76',
+    color: PaperTheme.textMuted,
     fontSize: 14,
     marginTop: 12,
   },
@@ -2024,7 +2025,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#E1E4E8',
+    borderColor: PaperTheme.borderColor,
     alignItems: 'center',
     paddingVertical: 36,
     paddingHorizontal: 24,
@@ -2034,19 +2035,19 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: '#F4F6F8',
+    backgroundColor: PaperTheme.screenBg,
     justifyContent: 'center',
     alignItems: 'center',
   },
   emptyTitle: {
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     fontSize: 16,
     fontWeight: '700',
     marginTop: 14,
     textAlign: 'center',
   },
   emptySubtitle: {
-    color: '#656D76',
+    color: PaperTheme.textMuted,
     fontSize: 13,
     textAlign: 'center',
     marginTop: 6,
@@ -2057,26 +2058,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#0969DA',
+    backgroundColor: PaperTheme.accentFill,
     paddingHorizontal: 18,
     height: 44,
     borderRadius: 10,
   },
   emptyActionBtnText: {
-    color: '#FFFFFF',
+    color: PaperTheme.onAccent,
     fontSize: 14,
     fontWeight: '700',
   },
   emptySecondaryBtn: {
     marginTop: 14,
-    backgroundColor: '#EBF3FB',
+    backgroundColor: PaperTheme.accentLight,
     paddingHorizontal: 16,
     height: 40,
     borderRadius: 10,
     justifyContent: 'center',
   },
   emptySecondaryBtnText: {
-    color: '#0969DA',
+    color: PaperTheme.accentColor,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -2094,23 +2095,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    backgroundColor: '#0969DA',
+    backgroundColor: PaperTheme.accentFill,
     height: 52,
     paddingHorizontal: 24,
     borderRadius: 26,
     width: '100%',
-    shadowColor: '#0969DA',
+    shadowColor: PaperTheme.brandDark,
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.28,
     shadowRadius: 12,
     elevation: 6,
   },
   scanFloatingBtnDisabled: {
-    backgroundColor: '#8C959F',
+    backgroundColor: PaperTheme.inputBg,
     shadowOpacity: 0.1,
   },
   scanFloatingBtnText: {
-    color: '#FFFFFF',
+    color: PaperTheme.onAccent,
     fontSize: 15,
     fontWeight: '700',
     letterSpacing: 0.2,
@@ -2119,7 +2120,7 @@ const styles = StyleSheet.create({
   /* 5. Shared iOS Bottom Sheet Chrome */
   sheetBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    backgroundColor: 'rgba(44, 45, 49, 0.45)',
     justifyContent: 'flex-end',
   },
   sheetContainer: {
@@ -2139,7 +2140,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 5,
     borderRadius: 3,
-    backgroundColor: '#D0D7DE',
+    backgroundColor: PaperTheme.paperBorder,
     marginBottom: 14,
   },
   sheetHeader: {
@@ -2155,12 +2156,12 @@ const styles = StyleSheet.create({
   sheetTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     letterSpacing: -0.2,
   },
   sheetSubtitle: {
     fontSize: 13,
-    color: '#656D76',
+    color: PaperTheme.textMuted,
     marginTop: 3,
     lineHeight: 18,
   },
@@ -2168,7 +2169,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#F1F3F5',
+    backgroundColor: PaperTheme.inputBg,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -2183,7 +2184,7 @@ const styles = StyleSheet.create({
   },
   sheetEmptyText: {
     fontSize: 14,
-    color: '#656D76',
+    color: PaperTheme.textMuted,
     textAlign: 'center',
   },
 
@@ -2191,17 +2192,17 @@ const styles = StyleSheet.create({
   sessionOptionCard: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#D0D7DE',
+    borderColor: PaperTheme.paperBorder,
     borderRadius: 14,
     padding: 14,
   },
   sessionOptionCardSelected: {
-    borderColor: '#0969DA',
+    borderColor: PaperTheme.accentColor,
     borderWidth: 1.5,
-    backgroundColor: '#F6FAFE',
+    backgroundColor: PaperTheme.accentLight,
   },
   sessionOptionCardInactive: {
-    backgroundColor: '#F6F8FA',
+    backgroundColor: PaperTheme.pillBg,
     opacity: 0.82,
   },
   sessionOptionTop: {
@@ -2212,7 +2213,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   sessionTxnPill: {
-    backgroundColor: '#EBF3FB',
+    backgroundColor: PaperTheme.accentLight,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
@@ -2221,7 +2222,7 @@ const styles = StyleSheet.create({
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     fontSize: 12,
     fontWeight: '700',
-    color: '#0969DA',
+    color: PaperTheme.accentColor,
   },
   statusTag: {
     flexDirection: 'row',
@@ -2232,10 +2233,10 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   statusTagActive: {
-    backgroundColor: '#DAFBE1',
+    backgroundColor: PaperTheme.successLight,
   },
   statusTagInactive: {
-    backgroundColor: '#FFEBE9',
+    backgroundColor: PaperTheme.dangerLight,
   },
   statusTagText: {
     fontSize: 11,
@@ -2244,7 +2245,7 @@ const styles = StyleSheet.create({
   sessionOptionTitle: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     lineHeight: 20,
   },
   sessionDateRow: {
@@ -2255,7 +2256,7 @@ const styles = StyleSheet.create({
   },
   sessionDateText: {
     fontSize: 12,
-    color: '#57606A',
+    color: PaperTheme.textSecondary,
   },
   sessionMetaChips: {
     flexDirection: 'row',
@@ -2264,7 +2265,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   sessionSubChip: {
-    backgroundColor: '#EAECEF',
+    backgroundColor: PaperTheme.borderColor,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
@@ -2272,7 +2273,7 @@ const styles = StyleSheet.create({
   sessionSubChipText: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#57606A',
+    color: PaperTheme.textSecondary,
   },
   sessionSelectedFooter: {
     flexDirection: 'row',
@@ -2281,27 +2282,27 @@ const styles = StyleSheet.create({
     marginTop: 10,
     paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#D0D7DE',
+    borderTopColor: PaperTheme.paperBorder,
   },
   sessionSelectedText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#0969DA',
+    color: PaperTheme.accentColor,
   },
 
   /* Location Sheet Cards */
   locOptionCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F6F8FA',
+    backgroundColor: PaperTheme.pillBg,
     borderWidth: 1,
-    borderColor: '#E1E4E8',
+    borderColor: PaperTheme.borderColor,
     borderRadius: 14,
     padding: 14,
   },
   locOptionCardSelected: {
-    backgroundColor: '#F6FAFE',
-    borderColor: '#0969DA',
+    backgroundColor: PaperTheme.accentLight,
+    borderColor: PaperTheme.accentColor,
     borderWidth: 1.5,
   },
   locIconWrap: {
@@ -2310,7 +2311,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E1E4E8',
+    borderColor: PaperTheme.borderColor,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -2328,22 +2329,22 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 15,
     fontWeight: '700',
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
   },
   locOptionPct: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#57606A',
+    color: PaperTheme.textSecondary,
     fontVariant: ['tabular-nums'],
   },
   locOptionSub: {
     fontSize: 12,
-    color: '#656D76',
+    color: PaperTheme.textMuted,
     marginTop: 2,
   },
   locMiniTrack: {
     height: 5,
-    backgroundColor: '#E1E4E8',
+    backgroundColor: PaperTheme.borderColor,
     borderRadius: 3,
     marginTop: 8,
     overflow: 'hidden',
@@ -2373,12 +2374,12 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    backgroundColor: 'rgba(44, 45, 49, 0.72)',
     justifyContent: 'center',
     alignItems: 'center',
   },
   scannerTorchActive: {
-    backgroundColor: '#0969DA',
+    backgroundColor: PaperTheme.accentColor,
   },
   scannerTitleWrap: {
     flex: 1,
@@ -2438,7 +2439,7 @@ const styles = StyleSheet.create({
   },
   scanningIndicatorBox: {
     alignItems: 'center',
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    backgroundColor: 'rgba(44, 45, 49, 0.85)',
     paddingHorizontal: 20,
     paddingVertical: 16,
     borderRadius: 14,
@@ -2454,7 +2455,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: 'rgba(15, 23, 42, 0.8)',
+    backgroundColor: 'rgba(44, 45, 49, 0.8)',
     marginHorizontal: 24,
     paddingVertical: 12,
     paddingHorizontal: 16,
@@ -2475,27 +2476,27 @@ const styles = StyleSheet.create({
   verifyKkLabel: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#0969DA',
+    color: PaperTheme.accentColor,
     letterSpacing: 0.5,
   },
   verifyAssetId: {
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     fontSize: 18,
     fontWeight: '700',
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     marginTop: 2,
   },
   verifySummaryBox: {
-    backgroundColor: '#F6F8FA',
+    backgroundColor: PaperTheme.pillBg,
     borderWidth: 1,
-    borderColor: '#E1E4E8',
+    borderColor: PaperTheme.borderColor,
     borderRadius: 12,
     padding: 12,
   },
   verifyAssetName: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     lineHeight: 21,
   },
   verifyMetaRow: {
@@ -2512,12 +2513,12 @@ const styles = StyleSheet.create({
   },
   verifyMetaText: {
     fontSize: 12,
-    color: '#57606A',
+    color: PaperTheme.textSecondary,
   },
   fieldLabel: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     marginTop: 18,
     marginBottom: 8,
   },
@@ -2530,9 +2531,9 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 10,
-    backgroundColor: '#F1F3F5',
+    backgroundColor: PaperTheme.inputBg,
     borderWidth: 1,
-    borderColor: '#D0D7DE',
+    borderColor: PaperTheme.paperBorder,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -2541,20 +2542,20 @@ const styles = StyleSheet.create({
     height: 48,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#D0D7DE',
+    borderColor: PaperTheme.paperBorder,
     borderRadius: 10,
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     fontSize: 20,
     fontWeight: '700',
     textAlign: 'center',
     fontVariant: ['tabular-nums'],
   },
   inputErrorBorder: {
-    borderColor: '#CF222E',
+    borderColor: PaperTheme.danger,
   },
   inlineErrorText: {
     fontSize: 12,
-    color: '#CF222E',
+    color: PaperTheme.danger,
     marginTop: 6,
     fontWeight: '500',
   },
@@ -2572,28 +2573,28 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#D0D7DE',
-    backgroundColor: '#F6F8FA',
+    borderColor: PaperTheme.paperBorder,
+    backgroundColor: PaperTheme.pillBg,
   },
   condOptionText: {
     flex: 1,
     fontSize: 13,
     fontWeight: '600',
-    color: '#57606A',
+    color: PaperTheme.textSecondary,
   },
   catatanInput: {
-    backgroundColor: '#F6F8FA',
+    backgroundColor: PaperTheme.pillBg,
     borderWidth: 1,
-    borderColor: '#D0D7DE',
+    borderColor: PaperTheme.paperBorder,
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    color: '#1F2328',
+    color: PaperTheme.textPrimary,
     fontSize: 14,
     minHeight: 80,
   },
   saveOpnameBtn: {
-    backgroundColor: '#0969DA',
+    backgroundColor: PaperTheme.accentFill,
     borderRadius: 12,
     height: 50,
     flexDirection: 'row',
@@ -2601,7 +2602,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     marginTop: 22,
-    shadowColor: '#0969DA',
+    shadowColor: PaperTheme.brandDark,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.22,
     shadowRadius: 8,
@@ -2611,7 +2612,7 @@ const styles = StyleSheet.create({
     opacity: 0.65,
   },
   saveOpnameBtnText: {
-    color: '#FFFFFF',
+    color: PaperTheme.onAccent,
     fontSize: 15,
     fontWeight: '700',
   },

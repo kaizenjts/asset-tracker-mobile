@@ -440,7 +440,7 @@ export default function ListAssetScreen() {
               accessibilityRole="button"
               accessibilityLabel="Coba lagi memuat daftar aset"
             >
-              <Ionicons name="refresh-outline" size={16} color="#FFFFFF" />
+              <Ionicons name="refresh-outline" size={16} color={PaperTheme.onAccent} />
               <Text style={styles.primaryActionText}>Coba Lagi</Text>
             </Pressable>
           </View>
@@ -704,7 +704,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: PaperTheme.accentColor,
+    backgroundColor: PaperTheme.accentFill,
     borderRadius: 12,
     minHeight: 44,
     paddingHorizontal: 20,
@@ -713,7 +713,7 @@ const styles = StyleSheet.create({
     opacity: 0.85,
   },
   primaryActionText: {
-    color: '#FFFFFF',
+    color: PaperTheme.onAccent,
     fontSize: 14,
     fontWeight: '600',
   },

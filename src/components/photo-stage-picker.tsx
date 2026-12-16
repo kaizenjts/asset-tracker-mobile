@@ -281,7 +281,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     padding: 12,
     borderRadius: 12,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: PaperTheme.zebraBg,
     borderWidth: 1,
     borderColor: PaperTheme.paperBorder,
   },
@@ -303,20 +303,20 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   counterPillReady: {
-    backgroundColor: '#E6F6EC',
+    backgroundColor: PaperTheme.successLight,
   },
   counterPillEmpty: {
-    backgroundColor: '#FFF1E5',
+    backgroundColor: PaperTheme.warningLight,
   },
   counterText: {
     fontSize: 11,
     fontWeight: '700',
   },
   counterTextReady: {
-    color: '#1A7F37',
+    color: PaperTheme.success,
   },
   counterTextEmpty: {
-    color: '#BC4C00',
+    color: PaperTheme.warning,
   },
   helperText: {
     fontSize: 11,
@@ -377,21 +377,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#FFEBE9',
+    backgroundColor: PaperTheme.dangerLight,
     padding: 8,
     borderRadius: 8,
     marginBottom: 8,
   },
   retryText: {
     fontSize: 12,
-    color: '#CF222E',
+    color: PaperTheme.danger,
     fontWeight: '600',
   },
   retryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#CF222E',
+    backgroundColor: PaperTheme.danger,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 6,
@@ -410,7 +410,7 @@ const styles = StyleSheet.create({
     height: 78,
     borderRadius: 10,
     overflow: 'hidden',
-    backgroundColor: '#E5E7EB',
+    backgroundColor: PaperTheme.borderColor,
     position: 'relative',
   },
   thumbImg: {

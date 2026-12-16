@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { API_BASE_URL } from '@/constants/api';
 import { normalizePermissions, Permission } from '@/constants/permissions';
+import { PaperTheme } from '@/constants/theme';
 import type { LocalPhotoFile, PhotoPhase } from '@/services/logBookService';
 
 export type LocationType = 'ZONE' | 'FLOOR' | 'AREA' | 'ROOM' | 'UNIT';
@@ -46,32 +47,32 @@ export function getWorkOrderSourceMeta(sourceType?: string | null): WorkOrderSou
         code,
         label: 'Keluhan Tenant',
         isTenantComplaint: true,
-        badgeBg: '#F3E8FF',
-        badgeText: '#6B21A8',
+        badgeBg: PaperTheme.accentLight,
+        badgeText: PaperTheme.accentColor,
       };
     case 'CHECKLIST_FAIL':
       return {
         code,
         label: 'Temuan Checklist',
         isTenantComplaint: false,
-        badgeBg: '#FFEBE9',
-        badgeText: '#CF222E',
+        badgeBg: PaperTheme.dangerLight,
+        badgeText: PaperTheme.danger,
       };
     case 'FIELD_FINDING':
       return {
         code,
         label: 'Temuan Lapangan',
         isTenantComplaint: false,
-        badgeBg: '#FFF8C5',
-        badgeText: '#9A6700',
+        badgeBg: PaperTheme.warningLight,
+        badgeText: PaperTheme.warning,
       };
     case 'PM_SCHEDULE':
       return {
         code,
         label: 'PM Terjadwal',
         isTenantComplaint: false,
-        badgeBg: '#EBF3FB',
-        badgeText: '#0969DA',
+        badgeBg: PaperTheme.infoLight,
+        badgeText: PaperTheme.info,
       };
     case 'MANUAL':
     case '':
@@ -79,16 +80,16 @@ export function getWorkOrderSourceMeta(sourceType?: string | null): WorkOrderSou
         code: 'MANUAL',
         label: 'Manual CM',
         isTenantComplaint: false,
-        badgeBg: '#F6F8FA',
-        badgeText: '#57606A',
+        badgeBg: PaperTheme.inputBg,
+        badgeText: PaperTheme.textSecondary,
       };
     default:
       return {
         code,
         label: code,
         isTenantComplaint: false,
-        badgeBg: '#F6F8FA',
-        badgeText: '#57606A',
+        badgeBg: PaperTheme.inputBg,
+        badgeText: PaperTheme.textSecondary,
       };
   }
 }

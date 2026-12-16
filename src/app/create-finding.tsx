@@ -48,8 +48,8 @@ interface AssetOption {
 }
 
 const PRIORITY_COLORS: Record<WorkOrderPriority, { bg: string; text: string; border: string }> = {
-  LOW: { bg: PaperTheme.pillBg, text: PaperTheme.textSecondary, border: PaperTheme.borderColor },
-  MEDIUM: { bg: PaperTheme.accentLight, text: PaperTheme.accentColor, border: PaperTheme.accentColor },
+  LOW: { bg: PaperTheme.inputBg, text: PaperTheme.textSecondary, border: PaperTheme.paperBorder },
+  MEDIUM: { bg: PaperTheme.infoLight, text: PaperTheme.info, border: PaperTheme.infoBorder },
   HIGH: { bg: PaperTheme.warningLight, text: PaperTheme.warning, border: PaperTheme.warning },
   CRITICAL: { bg: PaperTheme.dangerLight, text: PaperTheme.danger, border: PaperTheme.danger },
 };
@@ -360,7 +360,7 @@ export default function CreateFindingScreen() {
                 <Ionicons
                   name="location-outline"
                   size={16}
-                  color={targetMode === 'location' ? '#FFFFFF' : PaperTheme.textSecondary}
+                  color={targetMode === 'location' ? PaperTheme.onAccent : PaperTheme.textSecondary}
                 />
                 <Text
                   style={[
@@ -378,7 +378,7 @@ export default function CreateFindingScreen() {
                 <Ionicons
                   name="cube-outline"
                   size={16}
-                  color={targetMode === 'asset' ? '#FFFFFF' : PaperTheme.textSecondary}
+                  color={targetMode === 'asset' ? PaperTheme.onAccent : PaperTheme.textSecondary}
                 />
                 <Text
                   style={[styles.segmentText, targetMode === 'asset' && styles.segmentTextActive]}
@@ -578,10 +578,10 @@ export default function CreateFindingScreen() {
             disabled={isSubmitting}
           >
             {isSubmitting ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              <ActivityIndicator size="small" color={PaperTheme.onAccent} />
             ) : (
               <>
-                <Ionicons name="send-outline" size={18} color="#FFFFFF" />
+                <Ionicons name="send-outline" size={18} color={PaperTheme.onAccent} />
                 <Text style={styles.submitBtnText}>Kirim Laporan Temuan</Text>
               </>
             )}
@@ -834,7 +834,7 @@ const styles = StyleSheet.create({
   },
   segmentContainer: {
     flexDirection: 'row',
-    backgroundColor: '#E8EDF2',
+    backgroundColor: PaperTheme.inputBg,
     borderRadius: 10,
     padding: 4,
     gap: 4,
@@ -849,7 +849,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   segmentBtnActive: {
-    backgroundColor: PaperTheme.accentColor,
+    backgroundColor: PaperTheme.accentFill,
   },
   segmentText: {
     fontSize: 13,
@@ -857,7 +857,7 @@ const styles = StyleSheet.create({
     color: PaperTheme.textSecondary,
   },
   segmentTextActive: {
-    color: '#FFFFFF',
+    color: PaperTheme.onAccent,
   },
   fieldLabel: {
     fontSize: 13,
@@ -967,18 +967,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: PaperTheme.accentColor,
+    backgroundColor: PaperTheme.accentFill,
     borderRadius: 12,
     paddingVertical: 14,
   },
   submitBtnText: {
-    color: '#FFFFFF',
+    color: PaperTheme.onAccent,
     fontSize: 15,
     fontWeight: '700',
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.48)',
+    backgroundColor: 'rgba(44, 45, 49, 0.48)',
     justifyContent: 'flex-end',
   },
   modalSheet: {

@@ -606,7 +606,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   tenantComplaintCard: {
-    borderColor: '#D8B4FE',
+    borderColor: PaperTheme.accentBorder,
   },
   woBadgeHeaderRow: {
     flexDirection: 'row',
@@ -624,7 +624,7 @@ const styles = StyleSheet.create({
   },
   tenantComplaintBadge: {
     borderWidth: 1,
-    borderColor: '#D8B4FE',
+    borderColor: PaperTheme.accentBorder,
   },
   sourceBadgeText: {
     fontSize: 11,

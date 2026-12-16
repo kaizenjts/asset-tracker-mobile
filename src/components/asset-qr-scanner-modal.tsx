@@ -278,7 +278,7 @@ export function AssetQrScannerModal({
         ) : (
           <View style={styles.permissionFallback}>
             <View style={styles.permissionIconCircle}>
-              <Ionicons name="camera-outline" size={32} color="#FFFFFF" />
+              <Ionicons name="camera-outline" size={32} color={PaperTheme.accentOnDark} />
             </View>
             <Text style={styles.permissionTitle}>Akses Kamera Diperlukan</Text>
             <Text style={styles.permissionBody}>
@@ -340,7 +340,7 @@ export function AssetQrScannerModal({
               <Ionicons
                 name={torchEnabled ? 'flashlight' : 'flashlight-outline'}
                 size={21}
-                color={torchEnabled ? '#1F2328' : '#FFFFFF'}
+                color={torchEnabled ? PaperTheme.textPrimary : '#FFFFFF'}
               />
             </Pressable>
           ) : (
@@ -509,7 +509,7 @@ const styles = StyleSheet.create({
     borderColor: '#FFFFFF',
   },
   cornerActive: {
-    borderColor: '#38BDF8',
+    borderColor: PaperTheme.accentOnDark,
   },
   cornerTL: {
     top: 0,
@@ -556,7 +556,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: 'rgba(9, 105, 218, 0.92)',
+    backgroundColor: PaperTheme.accentColor,
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 999,
@@ -677,9 +677,9 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: 'rgba(9, 105, 218, 0.24)',
+    backgroundColor: 'rgba(239, 185, 78, 0.13)',
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.4)',
+    borderColor: 'rgba(239, 185, 78, 0.24)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 18,
@@ -720,7 +720,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   permissionSecondaryText: {
-    color: '#93C5FD',
+    color: PaperTheme.accentOnDark,
     fontSize: 14,
     fontWeight: '600',
   },

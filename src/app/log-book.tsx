@@ -145,13 +145,13 @@ const isItemClosed = (status?: string) => {
 const getPriorityStyle = (priority?: string) => {
   switch ((priority || '').toUpperCase()) {
     case 'CRITICAL':
-      return { bg: '#FFEBE9', text: '#CF222E', label: 'CRITICAL' };
+      return { bg: PaperTheme.dangerLight, text: PaperTheme.danger, label: 'CRITICAL' };
     case 'HIGH':
-      return { bg: '#FFF1E5', text: '#BC4C00', label: 'HIGH' };
+      return { bg: PaperTheme.warningLight, text: PaperTheme.warning, label: 'HIGH' };
     case 'MEDIUM':
-      return { bg: '#FFF8C5', text: '#9A6700', label: 'MEDIUM' };
+      return { bg: PaperTheme.infoLight, text: PaperTheme.info, label: 'MEDIUM' };
     case 'LOW':
-      return { bg: '#E6F6EC', text: '#1A7F37', label: 'LOW' };
+      return { bg: PaperTheme.inputBg, text: PaperTheme.textSecondary, label: 'LOW' };
     default:
       return null;
   }
@@ -160,42 +160,42 @@ const getPriorityStyle = (priority?: string) => {
 const getStatusBadgeStyle = (status?: string) => {
   const s = (status || 'OPEN').toUpperCase();
   if (s === 'CLOSED' || s === 'SOLVED' || s === 'SELESAI') {
-    return { bg: '#E6F6EC', text: '#1A7F37', label: 'CLOSED' };
+    return { bg: PaperTheme.successLight, text: PaperTheme.success, label: 'CLOSED' };
   }
   if (s === 'WAITING_APPROVAL') {
-    return { bg: '#F3E8FF', text: '#6B21A8', label: 'MENUNGGU APPROVAL' };
+    return { bg: PaperTheme.warningLight, text: PaperTheme.warning, label: 'MENUNGGU APPROVAL' };
   }
   if (s === 'ON_HOLD') {
-    return { bg: '#FEF3C7', text: '#B45309', label: 'ON HOLD' };
+    return { bg: PaperTheme.warningLight, text: PaperTheme.warning, label: 'ON HOLD' };
   }
   if (s === 'IN_PROGRESS') {
-    return { bg: '#EBF3FB', text: '#0969DA', label: 'IN PROGRESS' };
+    return { bg: PaperTheme.accentLight, text: PaperTheme.accentColor, label: 'IN PROGRESS' };
   }
-  return { bg: '#FFF8C5', text: '#9A6700', label: 'OPEN' };
+  return { bg: PaperTheme.infoLight, text: PaperTheme.info, label: 'OPEN' };
 };
 
 const getHistoryActionMeta = (action: string) => {
   switch (action.toUpperCase()) {
     case 'CREATE':
-      return { label: 'Tiket Dibuat', dotColor: '#9A6700' };
+      return { label: 'Tiket Dibuat', dotColor: PaperTheme.warning };
     case 'START_WORK':
-      return { label: 'Mulai Kerjakan', dotColor: '#0969DA' };
+      return { label: 'Mulai Kerjakan', dotColor: PaperTheme.info };
     case 'START_PM':
-      return { label: 'PM Dimulai', dotColor: '#0969DA' };
+      return { label: 'PM Dimulai', dotColor: PaperTheme.info };
     case 'HOLD':
-      return { label: 'Ditunda (On Hold)', dotColor: '#D97706' };
+      return { label: 'Ditunda (On Hold)', dotColor: PaperTheme.warning };
     case 'RESUME':
-      return { label: 'Dilanjutkan (Resume)', dotColor: '#0969DA' };
+      return { label: 'Dilanjutkan (Resume)', dotColor: PaperTheme.info };
     case 'SUBMIT_CLOSE':
-      return { label: 'Diajukan Tutup', dotColor: '#6B21A8' };
+      return { label: 'Diajukan Tutup', dotColor: PaperTheme.accentColor };
     case 'APPROVE_CLOSE':
-      return { label: 'Disetujui & Ditutup', dotColor: '#1A7F37' };
+      return { label: 'Disetujui & Ditutup', dotColor: PaperTheme.success };
     case 'DIRECT_CLOSE':
-      return { label: 'Ditutup Langsung', dotColor: '#1A7F37' };
+      return { label: 'Ditutup Langsung', dotColor: PaperTheme.success };
     case 'REJECT':
-      return { label: 'Dikembalikan (Reject)', dotColor: '#CF222E' };
+      return { label: 'Dikembalikan (Reject)', dotColor: PaperTheme.danger };
     case 'REOPEN':
-      return { label: 'Dibuka Kembali', dotColor: '#9A6700' };
+      return { label: 'Dibuka Kembali', dotColor: PaperTheme.warning };
     default:
       return { label: action, dotColor: PaperTheme.textSecondary };
   }
@@ -1551,15 +1551,15 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
   const renderDueBadge = (sched: PmScheduleItem) => {
     if (sched.isActive !== 'Y') {
       return (
-        <View style={[styles.badge, { backgroundColor: '#EAECEF' }]}>
+        <View style={[styles.badge, { backgroundColor: PaperTheme.borderColor }]}>
           <Text style={[styles.badgeText, { color: '#57606A' }]}>NONAKTIF</Text>
         </View>
       );
     }
     if (sched.statusDue === 'OVERDUE') {
       return (
-        <View style={[styles.badge, { backgroundColor: '#FFEBE9' }]}>
-          <Text style={[styles.badgeText, { color: '#CF222E' }]}>
+        <View style={[styles.badge, { backgroundColor: PaperTheme.dangerLight }]}>
+          <Text style={[styles.badgeText, { color: PaperTheme.danger }]}>
             TERLAMBAT {Math.abs(sched.diffDays)}H
           </Text>
         </View>
@@ -1567,21 +1567,21 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
     }
     if (sched.statusDue === 'TODAY') {
       return (
-        <View style={[styles.badge, { backgroundColor: '#FFEBE9' }]}>
-          <Text style={[styles.badgeText, { color: '#CF222E' }]}>HARI INI</Text>
+        <View style={[styles.badge, { backgroundColor: PaperTheme.dangerLight }]}>
+          <Text style={[styles.badgeText, { color: PaperTheme.danger }]}>HARI INI</Text>
         </View>
       );
     }
     if (sched.statusDue === 'UPCOMING_7D') {
       return (
-        <View style={[styles.badge, { backgroundColor: '#FFF8C5' }]}>
-          <Text style={[styles.badgeText, { color: '#9A6700' }]}>H-{sched.diffDays}</Text>
+        <View style={[styles.badge, { backgroundColor: PaperTheme.warningLight }]}>
+          <Text style={[styles.badgeText, { color: PaperTheme.warning }]}>H-{sched.diffDays}</Text>
         </View>
       );
     }
     return (
-      <View style={[styles.badge, { backgroundColor: '#E6F6EC' }]}>
-        <Text style={[styles.badgeText, { color: '#1A7F37' }]}>TERJADWAL</Text>
+      <View style={[styles.badge, { backgroundColor: PaperTheme.successLight }]}>
+        <Text style={[styles.badgeText, { color: PaperTheme.success }]}>TERJADWAL</Text>
       </View>
     );
   };
@@ -2512,7 +2512,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
               <>
                 <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
                   <View style={styles.holdHintBanner}>
-                    <Ionicons name="pause-circle-outline" size={18} color="#B45309" />
+                    <Ionicons name="pause-circle-outline" size={18} color={PaperTheme.warning} />
                     <Text style={styles.holdHintText}>
                       Photo Before tetap valid dalam siklus penanganan yang sama. Anda dapat melanjutkan kembali ke IN PROGRESS kapan saja.
                     </Text>
@@ -2532,7 +2532,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
                           <Ionicons
                             name={active ? 'radio-button-on' : 'radio-button-off'}
                             size={18}
-                            color={active ? '#B45309' : PaperTheme.textMuted}
+                            color={active ? PaperTheme.warning : PaperTheme.textMuted}
                           />
                           <Text
                             style={[
@@ -2562,7 +2562,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
                       style={[styles.dateButton, { flex: 1 }]}
                       onPress={() => setShowHoldDatePicker(true)}
                     >
-                      <Ionicons name="calendar-outline" size={18} color="#B45309" />
+                      <Ionicons name="calendar-outline" size={18} color={PaperTheme.warning} />
                       <Text style={styles.dateButtonText}>
                         {holdEstDate || 'Pilih Estimasi Tanggal (Opsional)'}
                       </Text>
@@ -2596,7 +2596,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
                   <TouchableOpacity
                     style={[
                       styles.submitBtn,
-                      { backgroundColor: '#D97706' },
+                      { backgroundColor: PaperTheme.warning },
                       !holdReason.trim() && { opacity: 0.55 },
                     ]}
                     onPress={handleHoldSubmit}
@@ -2740,7 +2740,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
                   <TouchableOpacity
                     style={[
                       styles.submitBtn,
-                      { backgroundColor: solveMode === 'CLOSE' ? PaperTheme.success : '#6B21A8' },
+                      { backgroundColor: solveMode === 'CLOSE' ? PaperTheme.success : PaperTheme.accentColor },
                     ]}
                     onPress={handleSolveCm}
                     disabled={isSubmittingSolve}
@@ -2814,7 +2814,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
                           styles.badge,
                           {
                             backgroundColor:
-                              getPriorityStyle(selectedDetail.priority)?.bg || '#F1F3F5',
+                              getPriorityStyle(selectedDetail.priority)?.bg || PaperTheme.inputBg,
                           },
                         ]}
                       >
@@ -2859,7 +2859,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
                     return (
                       <View style={styles.holdInfoBanner}>
                         <View style={styles.holdInfoHeader}>
-                          <Ionicons name="pause-circle" size={18} color="#B45309" />
+                          <Ionicons name="pause-circle" size={18} color={PaperTheme.warning} />
                           <Text style={styles.holdInfoTitle}>
                             Sedang ON HOLD • {getHoldCategoryLabel(selectedDetail.holdCategory)}
                           </Text>
@@ -2883,12 +2883,12 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
                             <Ionicons
                               name="calendar-outline"
                               size={14}
-                              color={isEstOverdue ? '#CF222E' : '#92400E'}
+                              color={isEstOverdue ? PaperTheme.danger : PaperTheme.warning}
                             />
                             <Text
                               style={[
                                 styles.holdInfoMeta,
-                                isEstOverdue && { color: '#CF222E', fontWeight: '700' },
+                                isEstOverdue && { color: PaperTheme.danger, fontWeight: '700' },
                               ]}
                             >
                               Estimasi Lanjut: {selectedDetail.estimatedResumeDate}
@@ -3032,7 +3032,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
                         <>
                           {canHoldMaintenance ? (
                             <TouchableOpacity
-                              style={[styles.detailActionBtn, { backgroundColor: '#D97706' }]}
+                              style={[styles.detailActionBtn, { backgroundColor: PaperTheme.warning }]}
                               onPress={openHoldModal}
                             >
                               <Ionicons name="pause-circle-outline" size={16} color="#FFFFFF" />
@@ -3041,7 +3041,7 @@ export default function LogBookScreen({ embeddedInTab = false }: { embeddedInTab
                           ) : null}
                           {canExecuteMaintenance ? (
                             <TouchableOpacity
-                              style={[styles.detailActionBtn, { backgroundColor: '#6B21A8' }]}
+                              style={[styles.detailActionBtn, { backgroundColor: PaperTheme.accentColor }]}
                               onPress={() => openSolveCmModal(selectedDetail, 'SUBMIT')}
                             >
                               <Ionicons name="paper-plane-outline" size={16} color="#FFFFFF" />
@@ -3510,7 +3510,7 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    backgroundColor: 'rgba(44, 45, 49, 0.5)',
     justifyContent: 'flex-end',
   },
   modalCard: {
@@ -3734,7 +3734,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#EBF3FB',
+    backgroundColor: PaperTheme.accentLight,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
@@ -3791,16 +3791,16 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   filterChipHold: {
-    backgroundColor: '#D97706',
-    borderColor: '#D97706',
+    backgroundColor: PaperTheme.warning,
+    borderColor: PaperTheme.warning,
   },
   holdHintBanner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
-    backgroundColor: '#FFFBEB',
+    backgroundColor: PaperTheme.warningLight,
     borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderColor: PaperTheme.warningBorder,
     borderRadius: 10,
     padding: 10,
     marginBottom: 12,
@@ -3809,7 +3809,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12,
     lineHeight: 17,
-    color: '#92400E',
+    color: PaperTheme.warning,
   },
   holdCatList: {
     gap: 8,
@@ -3827,8 +3827,8 @@ const styles = StyleSheet.create({
     backgroundColor: PaperTheme.cardBg,
   },
   holdCatOptionActive: {
-    borderColor: '#D97706',
-    backgroundColor: '#FFFBEB',
+    borderColor: PaperTheme.warning,
+    backgroundColor: PaperTheme.warningLight,
   },
   holdCatOptionText: {
     fontSize: 13,
@@ -3837,16 +3837,16 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   holdCatOptionTextActive: {
-    color: '#92400E',
+    color: PaperTheme.warning,
     fontWeight: '700',
   },
   clearDateBtn: {
     padding: 6,
   },
   holdInfoBanner: {
-    backgroundColor: '#FFFBEB',
+    backgroundColor: PaperTheme.warningLight,
     borderWidth: 1,
-    borderColor: '#FCD34D',
+    borderColor: PaperTheme.warningBorder,
     borderRadius: 12,
     padding: 12,
     marginBottom: 12,
@@ -3860,12 +3860,12 @@ const styles = StyleSheet.create({
   holdInfoTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#92400E',
+    color: PaperTheme.warning,
     flex: 1,
   },
   holdInfoReason: {
     fontSize: 13,
-    color: '#78350F',
+    color: PaperTheme.warning,
     lineHeight: 18,
   },
   holdInfoMetaRow: {
@@ -3875,7 +3875,7 @@ const styles = StyleSheet.create({
   },
   holdInfoMeta: {
     fontSize: 12,
-    color: '#92400E',
+    color: PaperTheme.warning,
   },
   holdEstRow: {
     flexDirection: 'row',
@@ -3885,7 +3885,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   holdOverduePill: {
-    backgroundColor: '#FFEBE9',
+    backgroundColor: PaperTheme.dangerLight,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
@@ -3893,7 +3893,7 @@ const styles = StyleSheet.create({
   holdOverduePillText: {
     fontSize: 10,
     fontWeight: '800',
-    color: '#CF222E',
+    color: PaperTheme.danger,
   },
   historySection: {
     marginTop: 14,
@@ -3961,7 +3961,7 @@ const styles = StyleSheet.create({
   historyCategoryText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#92400E',
+    color: PaperTheme.warning,
     marginTop: 3,
   },
   historyNotesText: {
@@ -3972,7 +3972,7 @@ const styles = StyleSheet.create({
   },
   historyEstText: {
     fontSize: 11,
-    color: '#B45309',
+    color: PaperTheme.warning,
     marginTop: 2,
   },
 });

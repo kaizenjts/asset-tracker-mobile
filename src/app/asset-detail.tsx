@@ -298,7 +298,7 @@ export default function AssetDetailScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Coba muat ulang detail aset"
               >
-                <Ionicons name="refresh-outline" size={16} color="#FFFFFF" />
+                <Ionicons name="refresh-outline" size={16} color={PaperTheme.onAccent} />
                 <Text style={styles.primaryButtonText}>Coba Lagi</Text>
               </Pressable>
               <Pressable
@@ -606,7 +606,7 @@ export default function AssetDetailScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`Lihat Maintenance & Log Book untuk aset ${detail.assetId}`}
               >
-                <Ionicons name="book-outline" size={18} color="#FFFFFF" />
+                <Ionicons name="book-outline" size={18} color={PaperTheme.onAccent} />
                 <Text style={styles.primaryButtonText}>Maintenance</Text>
               </Pressable>
             ) : null}
@@ -843,7 +843,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: PaperTheme.accentColor,
+    backgroundColor: PaperTheme.accentFill,
     borderRadius: 12,
     minHeight: 48,
     paddingHorizontal: 20,
@@ -853,7 +853,7 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.99 }],
   },
   primaryButtonText: {
-    color: '#FFFFFF',
+    color: PaperTheme.onAccent,
     fontSize: 15,
     fontWeight: '600',
   },
@@ -1023,7 +1023,7 @@ const styles = StyleSheet.create({
     gap: 6,
     backgroundColor: PaperTheme.dangerLight,
     borderWidth: 1,
-    borderColor: '#FFCECB',
+    borderColor: PaperTheme.dangerBorder,
     borderRadius: 12,
     minHeight: 48,
     paddingHorizontal: 14,

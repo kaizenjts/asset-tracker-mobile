@@ -1,3 +1,4 @@
+import { PaperTheme } from '@/constants/theme';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -388,7 +389,7 @@ export default function ReportKertasKerjaScreen() {
         </View>
       ) : errorMessage ? (
         <View style={styles.centerBox}>
-          <Ionicons name="cloud-offline-outline" size={40} color="#CF222E" />
+          <Ionicons name="cloud-offline-outline" size={40} color={PaperTheme.danger} />
           <Text style={[styles.loadingMsg, { color: c.textPrimary, fontWeight: '700', marginTop: 12 }]}>
             Gagal Memuat Laporan
           </Text>
@@ -682,7 +683,7 @@ export default function ReportKertasKerjaScreen() {
                                       width: 70,
                                       textAlign: 'center',
                                       fontWeight: 'bold',
-                                      color: isVerified ? '#00A854' : '#E02020',
+                                      color: isVerified ? PaperTheme.success : PaperTheme.danger,
                                     },
                                   ]}
                                 >
@@ -696,7 +697,7 @@ export default function ReportKertasKerjaScreen() {
                                       width: 70,
                                       textAlign: 'center',
                                       fontWeight: 'bold',
-                                      color: selisih === 0 ? '#00A854' : '#E02020',
+                                      color: selisih === 0 ? PaperTheme.success : PaperTheme.danger,
                                     },
                                   ]}
                                 >
@@ -715,12 +716,12 @@ export default function ReportKertasKerjaScreen() {
                                       {
                                         backgroundColor:
                                           item.kondisi?.toLowerCase().includes('baik')
-                                            ? '#E6F8ED'
+                                            ? PaperTheme.successLight
                                             : item.kondisi?.toLowerCase().includes('ringan')
-                                            ? '#FFF7E6'
+                                            ? PaperTheme.warningLight
                                             : item.kondisi
-                                            ? '#FFEBEB'
-                                            : '#F0F0F0',
+                                            ? PaperTheme.dangerLight
+                                            : PaperTheme.inputBg,
                                       },
                                     ]}
                                   >
@@ -730,12 +731,12 @@ export default function ReportKertasKerjaScreen() {
                                         {
                                           color:
                                             item.kondisi?.toLowerCase().includes('baik')
-                                              ? '#008037'
+                                              ? PaperTheme.success
                                               : item.kondisi?.toLowerCase().includes('ringan')
-                                              ? '#D48806'
+                                              ? PaperTheme.warning
                                               : item.kondisi
-                                              ? '#CF1322'
-                                              : '#888',
+                                              ? PaperTheme.danger
+                                              : PaperTheme.textMuted,
                                         },
                                       ]}
                                     >
@@ -789,7 +790,7 @@ export default function ReportKertasKerjaScreen() {
                           <Text
                             style={[
                               styles.subTotalVal,
-                              { width: 70, color: '#00A854' },
+                              { width: 70, color: PaperTheme.success },
                             ]}
                           >
                             {subTotalFisik.toFixed(2)}
@@ -799,7 +800,7 @@ export default function ReportKertasKerjaScreen() {
                               styles.subTotalVal,
                               {
                                 width: 70,
-                                color: subTotalSelisih === 0 ? '#00A854' : '#E02020',
+                                color: subTotalSelisih === 0 ? PaperTheme.success : PaperTheme.danger,
                               },
                             ]}
                           >
@@ -848,7 +849,7 @@ export default function ReportKertasKerjaScreen() {
                   <Text style={[styles.grandCardLabel, { color: c.reportMutedText }]}>
                     TOTAL FISIK DITEMUKAN
                   </Text>
-                  <Text style={[styles.grandCardValue, { color: '#00A854' }]}>
+                  <Text style={[styles.grandCardValue, { color: PaperTheme.success }]}>
                     {grandSummary.totalFisik} Unit
                   </Text>
                 </View>
@@ -860,7 +861,7 @@ export default function ReportKertasKerjaScreen() {
                   <Text
                     style={[
                       styles.grandCardValue,
-                      { color: grandSummary.totalSelisih === 0 ? '#00A854' : '#E02020' },
+                      { color: grandSummary.totalSelisih === 0 ? PaperTheme.success : PaperTheme.danger },
                     ]}
                   >
                     {grandSummary.totalSelisih} Unit
@@ -944,31 +945,15 @@ export default function ReportKertasKerjaScreen() {
 
 // Skema Palet Warna untuk Mode Cetak Kertas A4
 const paperPalette = {
-  screenBg: '#E8ECEF',
-  topBarBg: '#FFFFFF',
-  cardBg: '#FFFFFF',
-  inputBg: '#F1F3F5',
-  paperBg: '#FFFFFF',
-  paperBorder: '#D0D7DE',
-  borderColor: '#E1E4E8',
-  textPrimary: '#1F2328',
-  textMuted: '#656D76',
-  accentColor: '#0969DA',
-  pillBg: '#F6F8FA',
-  pillBorder: '#D0D7DE',
+  ...PaperTheme,
   reportDarkText: '#1A1A1A',
   reportMutedText: '#555555',
   reportRuleColor: '#24292F',
-  paramBoxBg: '#F8FAFC',
-  paramBoxBorder: '#CBD5E1',
-  groupHeaderBg: '#EBF3FB',
-  tableHeaderBg: '#F1F5F9',
-  gridBorder: '#CBD5E1',
-  zebraBg: '#F8FAFC',
-  rowBg: '#FFFFFF',
-  subTotalBg: '#E2E8F0',
-  grandTotalBg: '#F0F9FF',
-  grandCardBg: '#FFFFFF',
+  paramBoxBg: PaperTheme.zebraBg,
+  paramBoxBorder: PaperTheme.gridBorder,
+  groupHeaderBg: PaperTheme.accentLight,
+  tableHeaderBg: PaperTheme.inputBg,
+  grandCardBg: PaperTheme.cardBg,
 };
 
 const styles = StyleSheet.create({
@@ -1092,7 +1077,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   confidentialBadge: {
-    backgroundColor: '#D32F2F',
+    backgroundColor: PaperTheme.danger,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 3,
@@ -1157,14 +1142,14 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
   kkBadge: {
-    backgroundColor: '#1E293B',
+    backgroundColor: PaperTheme.brandDark,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 3,
     marginLeft: 8,
   },
   kkBadgeText: {
-    color: '#38BDF8',
+    color: PaperTheme.accentOnDark,
     fontSize: 10,
     fontWeight: 'bold',
   },
